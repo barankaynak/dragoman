@@ -273,7 +273,7 @@ class SwosFullTest(unittest.TestCase):
     def test_nothing_but_get_ever_reaches_the_switch(self):
         for first, vlans in (("hold", "0"), ("apply", "0"), ("hold", "1"), ("apply", "1")):
             with self.subTest(first=first, vlans=vlans):
-                b = self.start(FIRST_PUSH=first, SWOS_SHOW_VLANS=vlans, SWOS_APPLY="1")   # the setting check refuses this; the backend ignores it
+                b = self.start(FIRST_PUSH=first, SWOS_SHOW_VLANS=vlans)
                 before = json.dumps(self.switch.pages)
                 self.rows()
                 want = {p: {"name": f"New {p}", "status": "disabled", "pvid": 30, "stp.port_mode": "disabled",
@@ -330,7 +330,10 @@ class SwosFullTest(unittest.TestCase):
         env = {"DEVICE_BACKEND": "swos_full", "DEVICE_MAC": "02:00:00:00:00:01", "SWOS_HOST": "192.0.2.1",
                "SWOS_USER": "admin", "SWOS_PW": "s3cret-value", "SWOS_UPLINK": "27", "SWOS_POE_BUDGET": "450"}
         self.assertEqual(settings.validate(env), ([], []))
-        self.assertIn("read-only", settings.validate({**env, "SWOS_APPLY": "1"})[0][0])
+        errors, warnings = settings.validate({**env, "SWOS_APPLY": "1", "SWOS_PROTECT": "2-28"})
+        self.assertEqual((errors, len(warnings)), ([], 1))
+        self.assertIn("only tested against a simulated one", warnings[0])
+        self.assertIn("SWOS_UPLINK", settings.validate({**env, "SWOS_APPLY": "1", "SWOS_UPLINK": "0"})[0][0])
         errors, warnings = settings.validate({**env, "SWOS_PW": ""})
         self.assertEqual((errors, len(warnings)), ([], 1))
         self.assertIn("SWOS_PW", settings.validate({**env, "SWOS_PW": "", "DEVICE_BACKEND": "swos"})[0][0])

@@ -154,7 +154,7 @@ SPEC = [
     Setting("DEVICE_BACKEND", "sim", "all", choice("sim", "cisco", "routeros", "swos", "swos_full", "tplink", "horaco", "junos", "fastiron", "edgeswitch", "snmp"),
             "`sim` (a simulated switch with made-up traffic), `cisco` (a Catalyst, `docs/cisco.md`), `routeros` (a "
             "MikroTik, `docs/routeros.md`), `swos` (a MikroTik on SwOS Lite, `docs/swos.md`), "
-            "`swos_full` (a MikroTik on full SwOS, read-only, `docs/swos_full.md`), "
+            "`swos_full` (a MikroTik on full SwOS, `docs/swos_full.md`), "
             "`tplink` (a TP-Link Easy Smart, `docs/tplink.md`), `horaco` (a Horaco or the same switch under another brand, "
             "`docs/horaco.md`), "
             "`junos` (a Juniper EX or QFX, `docs/junos.md`), `fastiron` (a Brocade or Ruckus ICX, read-only, `docs/fastiron.md`), "
@@ -326,13 +326,13 @@ SPEC = [
     Setting("SWOS_USER", None, "swos_any", None, "Its login, `admin` on SwOS.", required=True),
     Setting("SWOS_PW", None, "swos_any", None, "Its password. Keep it in an env file.", secret=True, required=True),
     Setting("SWOS_SFP", "2", "swos", integer(0, 48), "How many of its ports, the last ones, are SFP+ cages."),
-    Setting("SWOS_APPLY", "0", "swos", flag, "`1` applies the translated config; `0` only logs what differs."),
+    Setting("SWOS_APPLY", "0", "swos_any", flag, "`1` applies the translated config; `0` only logs what differs."),
     Setting("SWOS_UPLINK", None, "swos_any", integer(0),
             "Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed "
             "(unset or `0`: the up port with the most learned MACs).", empty_ok=True),
-    Setting("SWOS_PROTECT", None, "swos", port_numbers,
+    Setting("SWOS_PROTECT", None, "swos_any", port_numbers,
             "Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole "
-            "(`docs/swos.md`, \"Where the agent may run\").", empty_ok=True),
+            "(`docs/swos.md`, \"Where the agent may run\"; `docs/swos_full.md`, \"Changing the switch\").", empty_ok=True),
     Setting("SWOS_POE_BUDGET", "0", "swos_full", integer(0, 10000),
             "The switch's PoE budget in watts, from its data sheet (450 on a CRS328-24P-4S+), which shows PoE in the "
             "controller; `0` leaves PoE out."),
@@ -555,12 +555,12 @@ def validate(env):
                 errors.append(f"{name}=1: not possible with ROUTEROS_READ_ONLY=1")
         if int(env.get("ROUTEROS_POE") or 0):
             errors.append(f"ROUTEROS_POE={env['ROUTEROS_POE']}: not possible with ROUTEROS_READ_ONLY=1")
-    if backend == "swos" and env.get("SWOS_APPLY") == "1" and not int(env.get("SWOS_UPLINK") or 0):
+    if backend in ("swos", "swos_full") and env.get("SWOS_APPLY") == "1" and not int(env.get("SWOS_UPLINK") or 0):
         errors.append("SWOS_UPLINK: required with SWOS_APPLY=1 (nothing on SwOS undoes a change that cuts the agent off)")
     if backend == "tplink" and env.get("TPLINK_READ_ONLY") == "1" and env.get("TPLINK_APPLY") == "1":
         errors.append("TPLINK_APPLY=1: not possible with TPLINK_READ_ONLY=1")
     if backend == "swos_full" and env.get("SWOS_APPLY") == "1":
-        errors.append("SWOS_APPLY=1: not possible with DEVICE_BACKEND=swos_full, which is read-only")
+        warnings.append("SWOS_APPLY=1: changing a switch on full SwOS is only tested against a simulated one (docs/swos_full.md)")
     if backend == "horaco" and env.get("HORACO_APPLY") == "1":
         if not int(env.get("HORACO_UPLINK") or 0):
             errors.append("HORACO_UPLINK: required with HORACO_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")

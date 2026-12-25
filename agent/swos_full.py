@@ -1,9 +1,13 @@
-"""MikroTik full SwOS backend, read-only: a CRS3xx or CSS3xx behind the UniFi controller (docs/swos_full.md).
+"""MikroTik full SwOS backend: a CRS3xx or CSS3xx behind the UniFi controller, read-only unless SWOS_APPLY=1
+(docs/swos_full.md).
 
   read     link.b, rstp.b, stats.b, !dhost.b, sys.b, sfp.b and poe.b: ports, spanning tree, counters, MAC table,
            SFP modules, PoE
   compare  fwd.b, vlan.b, link.b, rstp.b and lacp.b against the controller's config; differences are logged
-  write    nothing. ReadOnlyApi refuses every request that is not a GET, before it opens a connection
+  write    nothing without SWOS_APPLY=1: ReadOnlyApi refuses every request that is not a GET, before it opens a
+           connection. With it, the pages swos_full_plan.py names, and nothing else
+  safety   SwOS has no transaction and nothing that undoes a change by itself. So the uplink and the ports in SWOS_PROTECT
+           are never changed, and what was written is read back: when it differs, the agent writes the old settings back
 
 Full SwOS has the wire format and login of SwOS Lite (swos.py) with other names for its settings, another code for the
 "strict" VLAN mode, and the VLAN of each MAC address.
@@ -13,21 +17,24 @@ import logging
 import math
 import os
 import re
+import time
 
 import backend
 import polled
 import portcfg
 import swos
+import swos_full_plan as plan
 from backend import POE_8023AF, POE_8023AT
 from polled import PolledBackend
 from swos import ONLY_TAGGED, ONLY_UNTAGGED, bit, text
+from swos_full_plan import POE_AUTO, POE_OFF, STRICT
 
 log = logging.getLogger("dragoman.swos_full")
 
 READ_EVERY = 15          # seconds: the switch's own page asks more often than this
 MODES = ("disabled", "optional", "enabled", "strict")   # VLAN mode; on SwOS Lite strict is 2
-STRICT = 3
-POE_OFF, POE_ON, POE_AUTO = 0, 1, 2
+CONFIRM = 30             # seconds a written config has to read back
+POE_PAUSE = 5            # seconds without power in a power cycle
 POE_POWERED = 3          # poes: 1 disabled, 2 waiting for load, 3 powered on, 4 overload, 5 short circuit
 # What counts as an error or a dropped packet, by the names of the switch's own Errors page. Pauses, collisions that were
 # retried and deferred packets are none.
@@ -48,6 +55,18 @@ class ReadOnlyApi(swos.Api):
 
     def __call__(self, page):
         return super().__call__("GET", page)
+
+
+class WriteApi(ReadOnlyApi):
+    """GET, and post() to the pages whose format is known."""
+
+    def _once(self, method, path, body, auth=None):
+        if method == "POST" and path[1:] in plan.PAGES:
+            return swos.Api._once(self, method, path, body, auth)
+        return super()._once(method, path, body, auth)
+
+    def post(self, page, value):
+        swos.Api.__call__(self, "POST", page, value)
 
 
 def lists(page, names, count):
@@ -74,7 +93,7 @@ def cages(link):
 
 # --- the switch's configuration ------------------------------------------------------------------------------------
 
-def config(fwd, vlan, link, rstp, lacp):
+def config(fwd, vlan, link, rstp, lacp, power=None):
     """The switch's configuration as a portcfg.Config. A frame leaves a port untagged when its VLAN is the port's
     default VLAN, and tagged in every other VLAN the port is a member of."""
     count, sfp = cages(link)
@@ -107,7 +126,8 @@ def config(fwd, vlan, link, rstp, lacp):
         name = text(link["nm"][i])
         out[i + 1] = portcfg.Port(
             enabled=bit(link["en"], i), native=native, tagged=tagged, stp=bit(rstp["ena"], i),
-            name=None if name == swos.default_name(i, count, len(sfp)) else portcfg.clean_name(name), odd="; ".join(odd))
+            name=None if name == swos.default_name(i, count, len(sfp)) else portcfg.clean_name(name), odd="; ".join(odd),
+            poe={POE_AUTO: True, POE_OFF: False}.get(power["poe"][i]) if power and i < len(power["poe"]) else None)
     return portcfg.Config(out)
 
 
@@ -197,13 +217,19 @@ class SwosFullBackend(PolledBackend):
     features = frozenset({"device-ssh"})
 
     def __init__(self, state_dir, mac=None):
+        apply = os.environ.get("SWOS_APPLY", "0") == "1"
+        self.read_only = not apply
         super().__init__(state_dir, mac, os.environ["SWOS_HOST"], [], int(os.environ.get("SWOS_UPLINK", "0") or 0),
-                         False, False, "")
-        self.api = ReadOnlyApi(self.host, int(os.environ.get("SWOS_PORT", "80")), os.environ["SWOS_USER"],
+                         apply, False, "")
+        self.protect = portcfg.port_numbers(os.environ.get("SWOS_PROTECT", ""))
+        self.api = (WriteApi if apply else ReadOnlyApi)(self.host, int(os.environ.get("SWOS_PORT", "80")), os.environ["SWOS_USER"],
                                os.environ["SWOS_PW"])
         self.budget = int(os.environ.get("SWOS_POE_BUDGET", "0") or 0)
         if os.environ.get("SWOS_SHOW_VLANS") == "1":   # the controller refuses a port's VLANs for a switch without
             self.features = self.features | {"vlan-access", "vlan-tagging"}
+        if apply:
+            self.features = self.features | {"vlan-access", "vlan-tagging", "stp"}
+        self._raw = self._live = None
         self._stats, self._poe, self._poe_said, self._sfp_said = None, {}, None, False
 
     # --- read ---------------------------------------------------------------------------------------------------
@@ -255,20 +281,65 @@ class SwosFullBackend(PolledBackend):
         """The switch says how many ports it has."""
         if self.uplink and self.uplink > count:
             raise ValueError(f"SWOS_UPLINK={self.uplink}: the switch has {count} ports")
+        if any(p > count for p in self.protect):
+            raise ValueError(f"SWOS_PROTECT names port {max(self.protect)}: the switch has {count} ports")
         self.ports = [f"port{i}" for i in range(1, count + 1)]
 
     def read_config(self):
         try:
-            found = config(*(self.api(p) for p in ("fwd.b", "vlan.b", "link.b", "rstp.b", "lacp.b")))
+            pages = [self.api(p) for p in ("fwd.b", "vlan.b", "link.b", "rstp.b", "lacp.b")]
+            if self.apply_enabled:
+                pages += [text(self.api("sys.b")["brd"]), self.api("poe.b") if self.budget else None]
+            found = config(*pages[:5], *pages[6:])
         except (AttributeError, KeyError, TypeError) as exc:
             raise ValueError(f"an answer this backend does not know ({type(exc).__name__}: {exc})") from None
         self._found(len(found.ports))
+        self._raw, self._live = plan.Raw(*pages), found
+        if self.apply_enabled:   # fit() says it instead: the agent leaves such a port alone until its VLANs change
+            found = found._replace(ports={i: p._replace(odd="") for i, p in found.ports.items()})
         return found
 
     def fit(self, want, notes):
-        """SwOS finds edge ports by itself and has no BPDU guard: neither is a difference."""
-        return want._replace(ports={i: p._replace(edge="auto", guard=False) for i, p in want.ports.items()},
-                             priority=None)
+        """SwOS finds edge ports by itself and has no BPDU guard: neither is a difference. The bridge priority is on the
+        page with the switch's own address, which the agent does not write."""
+        if self.apply_enabled:
+            notes += [f"port {i}: {p.odd}; left so until its VLANs change" for i, p in self._live.ports.items() if p.odd]
+            if not want.stp:
+                notes.append("spanning tree is off in UniFi; left as it is on the switch")
+            if want.priority not in (None, 32768):
+                notes.append(f"bridge priority {want.priority} is not translated; set it on the switch")
+        bare, asked, ports = [], self._asked_poe(notes), {}
+        for i, p in want.ports.items():
+            have = self._live.ports[i]
+            p = p._replace(edge="auto", guard=False, poe=asked.get(i, have.poe))
+            if p.name and len(p.name) > plan.NAME_MAX:
+                notes.append(f"port {i}: name cut to {plan.NAME_MAX} characters")
+                p = p._replace(name=p.name[:plan.NAME_MAX].rstrip())
+            if p.name == swos.default_name(i - 1, len(want.ports), self._raw.sfp):
+                p = p._replace(name=None)
+            if p.native == 1 and have.native is None and self._raw.fwd["dvid"][i - 1] == 1:
+                bare.append(i)
+                p = p._replace(native=None)
+            if not p.enabled:        # the controller's "disabled" also takes the port out of every VLAN
+                p = p._replace(native=have.native, tagged=have.tagged)
+            ports[i] = p
+        if bare:
+            notes.append(f"ports {bare}: VLAN 1 is their default VLAN on the switch too, without being members of it; left so")
+        return want._replace(ports=ports, priority=None)
+
+    def _asked_poe(self, notes):
+        """{port: on} for the PoE ports the controller names: poe_modes() takes silence for "auto"."""
+        if self._raw.poe is None:
+            return {}
+        kv = dict(line.split("=", 1) for line in self._cfg.splitlines() if "=" in line)
+        out = {}
+        for i, mode in backend.poe_modes(kv, [i for i, p in self._live.ports.items()
+                                              if p.poe is not None and f"switch.port.{i}.poe" in kv]).items():
+            if mode in ("auto", "off"):
+                out[i] = mode == "auto"
+            else:
+                notes.append(f"port {i}: PoE mode {mode} is not translated")
+        return out
 
     # --- PoE ----------------------------------------------------------------------------------------------------
     def poe_ports(self):
@@ -281,11 +352,102 @@ class SwosFullBackend(PolledBackend):
         return self._poe
 
     def power_cycle(self, port):
-        log.info("power-cycle port %d: not done, this backend is read-only", port)
+        if not self.apply_enabled:
+            why = "this backend is read-only"
+        elif self.first.held:
+            why = "the first config is held"
+        elif port == self.uplink or port in self.protect:
+            why = "it is the uplink, or in SWOS_PROTECT"
+        elif self._poe.get(port, {}).get("poe_mode") != "auto":
+            why = "its PoE is not on auto"
+        else:
+            return self._power_cycle(port)
+        log.info("power-cycle port %d: not done, %s", port, why)
 
-    # --- never written --------------------------------------------------------------------------------------------
+    def _power_cycle(self, port):
+        try:
+            self.read_config()
+            why = plan.unknown(self._raw)
+            page = plan.before("poe.b", self._raw) if not why else None
+            if why or page["poe"][port - 1] != POE_AUTO:
+                log.info("power-cycle port %d: not done, %s", port, "; ".join(why) or "its PoE is not on auto")
+                return
+        except polled.ERRORS as exc:
+            log.info("power-cycle port %d: not done, %s", port, exc)
+            return
+        off = {**page, "poe": [POE_OFF if i == port - 1 else mode for i, mode in enumerate(page["poe"])]}
+        try:
+            self.api.post("poe.b", off)
+            time.sleep(POE_PAUSE)
+        except polled.ERRORS as exc:
+            log.info("power-cycle port %d: %s", port, exc)
+        for wait in (0, 2, 10):
+            time.sleep(wait)
+            try:
+                self.api.post("poe.b", page)
+                log.info("power-cycle port %d: power off for %d s", port, POE_PAUSE)
+                return
+            except polled.ERRORS as exc:
+                log.info("power-cycle port %d: %s", port, exc)
+        log.info("WARNING: port %d may be without PoE; check the switch's web page", port)
+
+    # --- write --------------------------------------------------------------------------------------------------
+    def adopt_guard(self, login, url=None):
+        return self.first.refusal(login, url, "SWOS_APPLY") if self.apply_enabled else None
+
+    def refused(self, want, live):
+        return plan.refusals(want, live, self._raw, self.uplink, self.protect)
+
+    def push(self, want, live):
+        if self.read_only:
+            raise AssertionError("the full SwOS backend is read-only")
+        raw, sent = self._raw, []
+        no = self.refused(want, live)
+        if no:
+            log.info("translator: NOT SENT to %s: %s", self.host, "; ".join(no))
+            return False
+        ops = plan.operations(want, live, raw)
+        log.info("translator: %d writes for %s", len(ops), self.host)
+        try:
+            for page, value in ops:
+                log.info("  %s %s", page, swos.encode(value))
+                sent.append(page)
+                self.api.post(page, value)
+            left = self._differs(want)
+        except polled.ERRORS as exc:
+            left = f"a write failed: {exc}"
+        if not left:
+            return True
+        log.info("translator: NOT CONFIRMED on %s (%s); writing the old settings back", self.host, left)
+        for page, value in plan.restore(sent, want, live, raw):
+            try:
+                self.api.post(page, value)
+            except polled.ERRORS as exc:
+                log.info("translator: %s did not take %s back (%s)", self.host, page, exc)
+        left = self._differs(live)
+        if left:
+            log.info("WARNING: the old settings of %s are not confirmed (%s): check its web page", self.host, left)
+            return None
+        log.info("translator: %s runs its settings from before the change again", self.host)
+        return False
+
+    def _differs(self, want):
+        """What still differs from `want` after CONFIRM seconds, in words; empty once the switch reads back as it."""
+        end, left = time.monotonic() + CONFIRM, "never read back"
+        while time.monotonic() < end:
+            try:
+                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
+                if not left:
+                    return ""
+            except polled.ERRORS as exc:
+                left = str(exc)
+            time.sleep(2)
+        return left
+
     def apply(self, system_cfg):
         result = super().apply(system_cfg)
+        if self.apply_enabled:
+            return result
         kv = dict(line.split("=", 1) for line in system_cfg.splitlines() if "=" in line)
         # Only ports the controller names: backend.poe_modes() takes silence for "auto".
         asked = backend.poe_modes(kv, [p for p in self._poe if f"switch.port.{p}.poe" in kv])
@@ -297,8 +459,5 @@ class SwosFullBackend(PolledBackend):
         return result
 
     def _reconcile(self, drift=False):
-        super()._reconcile(drift)
-        return True   # nothing is ever sent, whatever the comparison said
-
-    def push(self, want, live):
-        raise AssertionError("the full SwOS backend is read-only")
+        result = super()._reconcile(drift)
+        return result if self.apply_enabled else True   # read-only, nothing is ever sent, whatever the comparison said

@@ -1,10 +1,11 @@
-# MikroTik full SwOS backend (read-only)
+# MikroTik full SwOS backend
 
 > **A starting point.** It has read one CRS328-24P-4S+ on SwOS 2.20 right, all 28 ports,
-> and a UniFi Cloud Gateway Fiber has adopted it.
+> and a UniFi Cloud Gateway Fiber has adopted it. **Changing a switch has only run against a simulated one.**
 
 `DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx) in the controller, over the API its own web page
-uses. **It never changes the switch**: it sends GET requests only, and refuses anything else before it opens a connection. For
+uses. **It does not change the switch** unless `SWOS_APPLY=1` is set: it sends GET requests only, and refuses anything else before
+it opens a connection. For
 SwOS Lite see `docs/swos.md`, for RouterOS `docs/routeros.md`.
 
 ## Running it
@@ -24,7 +25,7 @@ SwOS Lite see `docs/swos.md`, for RouterOS `docs/routeros.md`.
 the settings are readable on it. A switch without a password works too (`SWOS_PW=`), with a warning at every start: anybody who
 reaches such a switch can change it.
 
-`SWOS_APPLY=1` is refused.
+Leave `SWOS_APPLY` at `0` to only watch the switch.
 
 ## What it shows
 
@@ -61,6 +62,31 @@ With `SWOS_SHOW_VLANS=1` it claims them. The ports can then be set in the contro
 `CONTROLLER_URL` (`docs/seed.md`), and the log names each port that differs. The price is a control that does nothing: a VLAN
 changed in the controller looks applied there and is only logged here.
 
+## Changing the switch
+
+With `SWOS_APPLY=1` the controller's port names, on or off, VLANs, spanning tree per port and PoE (auto or off) are written to the
+switch, and a PoE port can be power-cycled. Save a backup on the switch's System page first, and keep every port but a spare one
+in `SWOS_PROTECT` until you trust it.
+
+- **SwOS undoes nothing by itself.** A change that cuts the agent off stays until somebody reaches the switch another way, in the
+  worst case with a factory reset. So `SWOS_UPLINK` is required and nothing on that port is ever changed, not its name either.
+  `SWOS_PROTECT` does the same for other ports: put the port of the machine the agent runs on there, and every switch and access
+  point. A config that would change such a port is refused whole.
+- After an adoption nothing is sent until the controller's config matches the switch (`docs/seed.md`).
+- Only ports that differ are touched. What a port has that UniFi cannot say (a mode other than strict, Force VLAN ID) stays until
+  its VLANs change; the port is then made strict. A VLAN keeps its name and settings, also without members.
+- VLANs are widened before a port moves and narrowed after. What was written is read back for up to 30 s, and if it differs the
+  pages that were sent are put back as they were read.
+- A port whose default VLAN is 1 without being a member of it is what the controller calls "Default" there, and is left so: VLAN 1 is
+  not added.
+- A port switched off in the controller keeps its VLANs on the switch.
+- Not written: a PoE port that is forced on, ports in a link aggregation, the bridge priority, speeds, a tagged VLAN 1 on a port
+  without an untagged VLAN.
+
+A page is posted with exactly the fields and the order the switch's own web page uses; they are taken from the page that SwOS 2.20
+serves on a CRS328-24P-4S+. That page is made for each model, so the agent writes to a CRS328-24P-4S+ or CSS328-24P-4S+ only, and
+only while every setting on it looks as expected. Pages other than `vlan.b`, `fwd.b`, `link.b`, `rstp.b` and `poe.b` are never posted.
+
 ## What differs from SwOS Lite
 
 - VLAN mode "strict" is 3, not 2 (0 disabled, 1 optional, 2 enabled).
@@ -73,5 +99,5 @@ changed in the controller looks applied there and is only logged here.
 ## Proven, and not
 
 On a CRS328-24P-4S+ with SwOS 2.20: links, speeds, counters, MAC addresses, PoE and the VLANs of all ports read as in the switch's
-own settings pages, and power equals voltage times current. Adopted over inform as a USW Pro HD 24 PoE. Not proven: link
-aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.
+own settings pages, and power equals voltage times current. Adopted over inform as a USW Pro HD 24 PoE. Not proven: any
+write to a real switch, link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.
