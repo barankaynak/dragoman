@@ -271,9 +271,9 @@ class SwosFullTest(unittest.TestCase):
 
     # --- never writing
     def test_nothing_but_get_ever_reaches_the_switch(self):
-        for first in ("hold", "apply"):
-            with self.subTest(first):
-                b = self.start(FIRST_PUSH=first, SWOS_APPLY="1")   # the setting check refuses this; the backend ignores it
+        for first, vlans in (("hold", "0"), ("apply", "0"), ("hold", "1"), ("apply", "1")):
+            with self.subTest(first=first, vlans=vlans):
+                b = self.start(FIRST_PUSH=first, SWOS_SHOW_VLANS=vlans, SWOS_APPLY="1")   # the setting check refuses this; the backend ignores it
                 before = json.dumps(self.switch.pages)
                 self.rows()
                 want = {p: {"name": f"New {p}", "status": "disabled", "pvid": 30, "stp.port_mode": "disabled",
@@ -311,6 +311,20 @@ class SwosFullTest(unittest.TestCase):
         caps = b.capabilities()["switch_caps"]
         self.assertEqual({k: v for k, v in caps.items() if v}, {"max_vlan_count": 1000})
         self.assertIsNone(b.adopt_guard("factory", "http://198.51.100.7:8080/inform"))
+
+    def test_vlans_are_claimed_only_when_asked_for(self):
+        want = cfg({2: {"pvid": 30}})
+        for on, caps in (("0", 0), ("1", 6)):
+            with self.subTest(on):
+                b = self.start(SWOS_SHOW_VLANS=on)
+                self.rows()
+                self.assertEqual(b.capabilities()["switch_caps"].get("vlan_caps", 0), caps)
+                self.assertIn("device-ssh", b.features)
+                with self.assertLogs("dragoman", "INFO") as logs:
+                    self.assertIs(b.apply(want), True)
+                self.assertIn("NOT SENDING (read-only)", "\n".join(logs.output))
+                self.assertEqual({m for m, _ in self.switch.requests}, {"GET"})
+        self.assertEqual(swos_full.SwosFullBackend.features, {"device-ssh"})
 
     def test_settings(self):
         env = {"DEVICE_BACKEND": "swos_full", "DEVICE_MAC": "02:00:00:00:00:01", "SWOS_HOST": "192.0.2.1",

@@ -214,6 +214,7 @@ the two differ or when the code reads a variable that is not in it.
 | `SWOS_UPLINK` | unset | swos, swos_full | Port number of the uplink, required with `SWOS_APPLY=1`: its untagged VLAN and link are never changed (unset or `0`: the up port with the most learned MACs). |
 | `SWOS_PROTECT` | unset | swos | Ports the agent must never change, e.g. `3,5-7`: a config that would change anything on one is refused whole (`docs/swos.md`, "Where the agent may run"). |
 | `SWOS_POE_BUDGET` | `0` | swos_full | The switch's PoE budget in watts, from its data sheet (450 on a CRS328-24P-4S+), which shows PoE in the controller; `0` leaves PoE out. |
+| `SWOS_SHOW_VLANS` | `0` | swos_full | `1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN changed there is logged and never reaches the switch. |
 | `TPLINK_HOST` | required | tplink | The switch's management address. |
 | `TPLINK_PORT` | `80` | tplink | The port of its web page (HTTP only). |
 | `TPLINK_USER` | required | tplink | Its login, usually `admin`. |

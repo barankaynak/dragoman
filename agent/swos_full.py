@@ -202,6 +202,8 @@ class SwosFullBackend(PolledBackend):
         self.api = ReadOnlyApi(self.host, int(os.environ.get("SWOS_PORT", "80")), os.environ["SWOS_USER"],
                                os.environ["SWOS_PW"])
         self.budget = int(os.environ.get("SWOS_POE_BUDGET", "0") or 0)
+        if os.environ.get("SWOS_SHOW_VLANS") == "1":   # the controller refuses a port's VLANs for a switch without
+            self.features = self.features | {"vlan-access", "vlan-tagging"}
         self._stats, self._poe, self._poe_said, self._sfp_said = None, {}, None, False
 
     # --- read ---------------------------------------------------------------------------------------------------

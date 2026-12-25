@@ -51,6 +51,16 @@ logged and not sent. A port set to "on" has no equivalent in UniFi and is shown 
 Names, VLANs, spanning tree and PoE set in the controller are compared with the switch, and the differences are logged. UniFi
 shows such a setting as applied although it never reaches the switch.
 
+### VLANs in the controller
+
+The VLANs of a port are the controller's own setting: it never takes them from a switch, so after adoption every port there has
+the defaults, whatever the switch does. By default the backend claims no VLANs, and the controller then refuses them for a port
+(`api.err.VlanManagementOptionsUnsupportedByDevice` on Network 11).
+
+With `SWOS_SHOW_VLANS=1` it claims them. The ports can then be set in the controller as they are on the switch, by hand or with
+`CONTROLLER_URL` (`docs/seed.md`), and the log names each port that differs. The price is a control that does nothing: a VLAN
+changed in the controller looks applied there and is only logged here.
+
 ## What differs from SwOS Lite
 
 - VLAN mode "strict" is 3, not 2 (0 disabled, 1 optional, 2 enabled).

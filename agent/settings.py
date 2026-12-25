@@ -336,6 +336,9 @@ SPEC = [
     Setting("SWOS_POE_BUDGET", "0", "swos_full", integer(0, 10000),
             "The switch's PoE budget in watts, from its data sheet (450 on a CRS328-24P-4S+), which shows PoE in the "
             "controller; `0` leaves PoE out."),
+    Setting("SWOS_SHOW_VLANS", "0", "swos_full", flag,
+            "`1` tells the controller that the switch has VLANs, so its record can hold the VLANs of each port. A VLAN "
+            "changed there is logged and never reaches the switch."),
     # TP-Link Easy Smart backend
     Setting("TPLINK_HOST", None, "tplink", host, "The switch's management address.", required=True),
     Setting("TPLINK_PORT", "80", "tplink", integer(1, 65535), "The port of its web page (HTTP only)."),
