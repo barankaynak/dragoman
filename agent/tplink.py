@@ -6,6 +6,7 @@
            a change that cuts the agent off is undone by turning the switch off and on. The uplink's untagged VLAN and
            link and the ports in TPLINK_PROTECT are never changed, and VLANs are widened before the ports move and
            narrowed after
+  read-only  with TPLINK_READ_ONLY=1 none of the writes: ReadOnlyWeb asks for the login and the pages in READING only
 
 HTTP only, and the login sends the password in clear text. The switch remembers a login by address, not by cookie: the
 agent logs out after every visit, so nothing else at its address is let in.
@@ -34,6 +35,9 @@ SPEEDS = {2: 10, 3: 10, 4: 100, 5: 100, 6: 1000}   # spd_act; 0: no link
 HALF = (2, 4)
 WITH_FLOW = (1, 6)       # speed settings for which the page sends flow control: auto and 1000M
 UNTAGGED, TAGGED, OUT = 0, 1, 2   # selType_N
+# All a read needs. The switch takes changes as GET requests too (qvlanSet.cgi?...), so the method says nothing.
+READING = frozenset({("POST", "/logon.cgi"), ("GET", "/Logout.htm"), ("GET", "/Vlan8021QRpm.htm"),
+                     ("GET", "/Vlan8021QPvidRpm.htm"), ("GET", "/PortSettingRpm.htm"), ("GET", "/PortStatisticsRpm.htm")})
 
 
 def numbers(page, key):
@@ -75,7 +79,7 @@ class Web:
             raise OSError(f"{path.partition('?')[0]}: {type(exc).__name__}") from None
         finally:
             conn.close()
-        if r.status != 200:
+        if r.status != 200 and not (r.status == 401 and "logonInfo" in body):   # firmware from 2017: its login page
             raise OSError(f"{path.partition('?')[0]}: HTTP {r.status}")
         return body
 
@@ -106,6 +110,15 @@ class Web:
         if "logonInfo" in body:
             raise OSError(f"{self.host} ended the login")
         return body
+
+
+class ReadOnlyWeb(Web):
+    """Web that refuses, before it connects, everything but READING. A query makes a path another one."""
+
+    def _request(self, method, path, form=None):
+        if (method, path) not in READING:
+            raise AssertionError(f"{method} {path.partition('?')[0]}: not sent (TPLINK_READ_ONLY=1)")
+        return super()._request(method, path, form)
 
 
 # --- the switch's configuration ------------------------------------------------------------------------------------
@@ -244,11 +257,15 @@ class TplinkBackend(PolledBackend):
     features = frozenset({"device-ssh", "vlan-access", "vlan-tagging"})
 
     def __init__(self, state_dir, mac=None):
+        self.read_only = os.environ.get("TPLINK_READ_ONLY", "0") == "1"
         super().__init__(state_dir, mac, os.environ["TPLINK_HOST"], [], int(os.environ["TPLINK_UPLINK"]),
-                         os.environ.get("TPLINK_APPLY", "0") == "1", False, "")
+                         os.environ.get("TPLINK_APPLY", "0") == "1" and not self.read_only, False, "")
+        if self.read_only:   # the controller then offers no VLANs, which would change nothing
+            self.features = frozenset({"device-ssh"})
         self.protect = portcfg.port_numbers(os.environ.get("TPLINK_PROTECT", ""))
         self.limits["max_vlan_count"] = 32
-        self.web = Web(self.host, int(os.environ.get("TPLINK_PORT", "80")), os.environ["TPLINK_USER"], os.environ["TPLINK_PW"])
+        self.web = (ReadOnlyWeb if self.read_only else Web)(
+            self.host, int(os.environ.get("TPLINK_PORT", "80")), os.environ["TPLINK_USER"], os.environ["TPLINK_PW"])
         self._raw, self._unsaved = None, False
 
     # --- read ---------------------------------------------------------------------------------------------------
@@ -295,8 +312,10 @@ class TplinkBackend(PolledBackend):
                 self.read_config()
             except polled.ERRORS as exc:
                 log.info("tplink: cannot read %s (%s)", self.host, exc)
-                return None
+                return True if self.read_only else None
         result = super()._reconcile(drift)
+        if self.read_only:
+            return True   # nothing is ever sent, whatever the comparison said
         return self._save() if result is True and self._unsaved else result
 
     def _send(self, get, ops):
@@ -310,6 +329,8 @@ class TplinkBackend(PolledBackend):
         return refusals(want, live, self._raw, self.uplink, self.protect)
 
     def push(self, want, live):
+        if self.read_only:
+            raise AssertionError("not sent (TPLINK_READ_ONLY=1)")
         raw = self._raw
         no = self.refused(want, live)
         if no:

@@ -1,0 +1,60 @@
+# MikroTik full SwOS backend (read-only)
+
+> **A starting point.** It has read one CRS328-24P-4S+ on SwOS 2.20 right, all 28 ports,
+> and a UniFi Cloud Gateway Fiber has adopted it.
+
+`DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx) in the controller, over the API its own web page
+uses. **It never changes the switch**: it sends GET requests only, and refuses anything else before it opens a connection. For
+SwOS Lite see `docs/swos.md`, for RouterOS `docs/routeros.md`.
+
+## Running it
+
+`examples/mikrotik-swos-full.env` is a whole example:
+
+    DEVICE_BACKEND=swos_full
+    DEVICE_MODEL=USPH24P
+    DEVICE_MODEL_DISPLAY=USW-Pro-HD-24-PoE
+    DEVICE_SYSID=60786
+    SWOS_HOST=192.0.2.10
+    SWOS_USER=admin
+    SWOS_UPLINK=27
+    SWOS_POE_BUDGET=450
+
+`SWOS_PW` goes in the secrets file. SwOS has HTTP only: digest authentication keeps the password itself off the network, but
+the settings are readable on it. A switch without a password works too (`SWOS_PW=`), with a warning at every start: anybody who
+reaches such a switch can change it.
+
+`SWOS_APPLY=1` is refused.
+
+## What it shows
+
+| In the controller | From SwOS |
+|---|---|
+| link, speed, duplex, name, on or off | `link.b`: `lnk`, `spd`, `dpx`, `nm`, `en` |
+| which ports are SFP+ | `link.b`: `prt`, `sfp`, `sfpo` |
+| traffic and errors | `stats.b`, or `!stats.b` where the switch has that instead: low and high words added up |
+| MAC addresses, each in its own VLAN | `!dhost.b`: `adr`, `vid`, `prt` |
+| spanning tree | `rstp.b`: `ena`, `role`, `cst`, `edge`, `lrn`, `fwd` |
+| PoE mode, power, voltage, current | `poe.b`: `poe`, `poes`, `pwr` and `volt` (tenths), `curr` (mA) |
+| uptime, temperature | `sys.b`: `upt` (hundredths of a second), `temp` |
+
+PoE is shown with `SWOS_POE_BUDGET` set, from the switch's data sheet. The controller then also offers to change it; that is
+logged and not sent. A port set to "on" has no equivalent in UniFi and is shown without PoE.
+
+Names, VLANs, spanning tree and PoE set in the controller are compared with the switch, and the differences are logged. UniFi
+shows such a setting as applied although it never reaches the switch.
+
+## What differs from SwOS Lite
+
+- VLAN mode "strict" is 3, not 2 (0 disabled, 1 optional, 2 enabled).
+- A port in strict mode whose default VLAN is not in the VLAN table is read as having no untagged VLAN, as on SwOS Lite. Whether
+  full SwOS really drops its untagged frames is not proven: the switch this was made with has such ports with VLAN 1, and
+  lists MAC addresses in VLAN 1 on two of them.
+- A VLAN has a name (`nm`), isolation (`piso`), learning (`lrn`) and mirroring (`mrr`) besides its members.
+- Port names of 16 characters exist.
+
+## Proven, and not
+
+On a CRS328-24P-4S+ with SwOS 2.20: links, speeds, counters, MAC addresses, PoE and the VLANs of all ports read as in the switch's
+own settings pages, and power equals voltage times current. Adopted over inform as a USW Pro HD 24 PoE. Not proven: link
+aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.

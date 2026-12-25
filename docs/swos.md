@@ -4,7 +4,7 @@
 > everything it sets and the undo are proven on an unused port ("Proven, and not"). Start in dry run.
 
 `DEVICE_BACKEND=swos` puts a MikroTik on SwOS Lite behind the controller, over the API its own web page uses. Full SwOS
-(CSS3xx, CRS3xx) names its settings differently: the agent says so and changes nothing. For RouterOS see `docs/routeros.md`.
+(CSS3xx, CRS3xx) names its settings differently: this backend says so and changes nothing; `docs/swos_full.md` shows one read-only. For RouterOS see `docs/routeros.md`.
 
 ## Running it
 

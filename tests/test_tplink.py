@@ -10,6 +10,7 @@ import urllib.parse
 from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
+import backend
 import lifecycle
 import portcfg
 import settings
@@ -24,9 +25,10 @@ class Switch(http.server.ThreadingHTTPServer):
     """`drop`: cgi pages that answer but do nothing. `break_on`: the number of the change that gets no answer."""
     daemon_threads = True
 
-    def __init__(self, password="secret&1", drop=(), break_on=None):
+    def __init__(self, password="secret&1", drop=(), break_on=None, login_status=200):
         super().__init__(("127.0.0.1", 0), Handler)
         self.password, self.drop, self.break_on = password, set(drop), break_on
+        self.login_status = login_status   # of its login page: 401 on a TL-SG108E from 2017
         self.run = {"vlans": {1: ["Default", 0xF7, 0], 140: ["VLAN140", 0x8, 0x80]}, "pvids": [1, 1, 1, 140, 1, 1, 1, 1],
                     "state": [1] * 8}
         self.flash = copy.deepcopy(self.run)
@@ -38,8 +40,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, body):
-        self.send_response(200)
+    def answer(self, body, status=200):
+        self.send_response(status)
         self.end_headers()
         self.wfile.write(body.encode())
 
@@ -56,10 +58,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "logon.cgi":
             s.logins += 1
             s.open = form["password"] == s.password
-            return self.answer(LOGIN % (0 if s.open else 1))
+            return self.answer(LOGIN % (0 if s.open else 1), 200 if s.open else s.login_status)
         if path == "Logout.htm" or not s.open:
             s.open = False
-            return self.answer(LOGIN % 0)
+            return self.answer(LOGIN % 0, s.login_status)
         j = lambda xs: ",\n".join(map(str, xs))
         h = lambda k: j(hex(v[k]) for v in r["vlans"].values())
         if path == "Vlan8021QRpm.htm":
@@ -112,7 +114,7 @@ def same():
 
 
 class TplinkTest(unittest.TestCase):
-    def start(self, apply="1", first="apply", protect="", **kw):
+    def start(self, apply="1", first="apply", protect="", read_only="0", **kw):
         self.switch = Switch(**kw)
         self.addCleanup(self.switch.server_close)
         self.addCleanup(self.switch.shutdown)
@@ -120,7 +122,7 @@ class TplinkTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         env = {"TPLINK_HOST": "127.0.0.1", "TPLINK_PORT": str(self.switch.server_address[1]), "TPLINK_USER": "admin",
                "TPLINK_PW": "secret&1", "TPLINK_UPLINK": "8", "TPLINK_PROTECT": protect,
-               "TPLINK_APPLY": apply, "FIRST_PUSH": first}
+               "TPLINK_APPLY": apply, "TPLINK_READ_ONLY": read_only, "FIRST_PUSH": first}
         for p in (mock.patch.dict(os.environ, env), mock.patch.object(tplink, "CONFIRM", 0.3),
                   mock.patch.object(tplink.time, "sleep", lambda s: None)):
             p.start()
@@ -155,6 +157,15 @@ class TplinkTest(unittest.TestCase):
         self.assertRaises(PermissionError, b.read_config)
         b.tick()
         self.assertEqual((self.switch.logins, b.offline()), (1, True))
+
+    def test_a_login_page_with_status_401(self):
+        b = self.start(login_status=401)
+        b.tick()
+        self.assertEqual((len(b.table()), self.switch.open), (8, False))
+        b = self.start(login_status=401, password="other")
+        self.assertRaisesRegex(PermissionError, "refused the login", b.read_config)
+        self.assertRaisesRegex(PermissionError, "tried again", b.read_config)
+        self.assertEqual(self.switch.logins, 1)
 
     def test_other_pages_are_a_failed_read(self):
         self.start()
@@ -277,6 +288,52 @@ class TplinkTest(unittest.TestCase):
         self.assertIs(self.apply({**same(), 3: access(3)}), True)
         self.assertEqual(self.switch.run, self.switch.flash)
 
+    # --- read-only
+    def read_only(self, **kw):
+        b = self.start(read_only="1", **kw)
+        asked, real = [], tplink.Web._request
+
+        def spy(web, method, path, form=None):
+            asked.append((method, path))
+            return real(web, method, path, form)
+        p = mock.patch.object(tplink.Web, "_request", spy)
+        p.start()
+        self.addCleanup(p.stop)
+        return b, asked
+
+    def test_read_only_never_changes_the_switch(self):
+        for first in ("hold", "apply"):
+            with self.subTest(first):
+                b, asked = self.read_only(first=first)   # TPLINK_APPLY=1: refused by the settings check, ignored here
+                before = copy.deepcopy(self.switch.run)
+                b.tick()
+                self.assertEqual(len(b.table()), 8)
+                b.adopted()
+                for want in (same(), {i: {**access(3), "status": "disabled"} for i in range(1, 9)}):
+                    self.assertIs(self.apply(want), True)
+                    b._check_t = b._read_t = 0
+                    b.tick()   # the drift check
+                for cmd in backend.COMMANDS:
+                    b.command({"cmd": cmd, "port": 1, "mac": "02:00:00:00:00:01"})
+                self.assertRaises(AssertionError, b.push, None, None)
+                self.assertEqual((self.switch.changes, self.switch.saves, self.switch.run), ([], 0, before))
+                self.assertLessEqual(set(asked), tplink.READING)
+                self.assertEqual(b.capabilities()["switch_caps"]["vlan_caps"], 0)
+
+    def test_read_only_refuses_what_a_write_would_send(self):
+        b, asked = self.read_only()
+        with b.web.visit() as get:
+            for page, query in (("qvlanSet.cgi", {"vid": 5}), ("vlanPvidSet.cgi", {"pbm": 1, "pvid": 5}),
+                                ("port_setting.cgi", {"portid": 1}), ("PortSettingRpm.htm", {"state": 0})):
+                self.assertRaisesRegex(AssertionError, "READ_ONLY", get, page, **query)
+            self.assertRaisesRegex(AssertionError, "READ_ONLY", get, "savingconfig.cgi", {"action_op": "save"})
+        self.assertEqual(asked, [("POST", "/logon.cgi"), ("GET", "/Logout.htm")])
+        self.assertEqual(self.switch.changes, [])
+
+    def test_read_only_answers_the_controller_when_the_switch_does_not(self):
+        b, _ = self.read_only(password="other")
+        self.assertIs(self.apply(same()), True)
+
     def test_settings(self):
         env = {"DEVICE_BACKEND": "tplink", "DEVICE_MAC": "02:00:00:00:00:01", "TPLINK_HOST": "192.0.2.1",
                "TPLINK_USER": "admin", "TPLINK_PW": "x", "STATE_DIR": tempfile.gettempdir()}
@@ -285,6 +342,8 @@ class TplinkTest(unittest.TestCase):
         self.assertEqual(settings.validate({**env, "TPLINK_UPLINK": "8", "TPLINK_PROTECT": "3,5-7"})[0], [])
         self.assertIn("TPLINK_PROTECT", settings.validate({**env, "TPLINK_UPLINK": "8", "TPLINK_PROTECT": "7-3"})[0][0])
 
+        self.assertIn("TPLINK_READ_ONLY", settings.validate({**env, "TPLINK_UPLINK": "8", "TPLINK_READ_ONLY": "1", "TPLINK_APPLY": "1"})[0][0])
+        self.assertEqual(settings.validate({**env, "TPLINK_UPLINK": "8", "TPLINK_READ_ONLY": "1"})[0], [])
 
 if __name__ == "__main__":
     unittest.main()

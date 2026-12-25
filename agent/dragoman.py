@@ -4,7 +4,7 @@
 It speaks the inform protocol (inform.py) like a real switch: it reports in with the default key until the
 controller adopts it, takes the authkey and config the controller sends (setparam), then keeps reporting what its
 backend reads: made-up but plausible port counters from the simulated switch here, a real switch's from
-cisco.py, routeros.py, swos.py, tplink.py, horaco.py, junos.py, fastiron.py, edgeswitch.py or snmp.py (DEVICE_BACKEND). This
+cisco.py, routeros.py, swos.py, swos_full.py, tplink.py, horaco.py, junos.py, fastiron.py, edgeswitch.py or snmp.py (DEVICE_BACKEND). This
 module itself touches no hardware.
 
 The payload copies the fields a real USW-Pro-24-PoE sends (captured from a live switch and decoded with
@@ -797,6 +797,9 @@ def main():
     elif kind == "swos":
         from swos import SwosBackend
         ports = SwosBackend(STATE_DIR, mac=MAC)
+    elif kind == "swos_full":
+        from swos_full import SwosFullBackend
+        ports = SwosFullBackend(STATE_DIR, mac=MAC)
     elif kind == "tplink":
         from tplink import TplinkBackend
         ports = TplinkBackend(STATE_DIR, mac=MAC)

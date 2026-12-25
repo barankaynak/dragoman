@@ -18,6 +18,10 @@ Turn on 802.1Q VLAN on the switch first (that deletes its port-based VLANs, so t
   you do not trust at its address. Using the web page yourself while the agent runs may end your login or the agent's.
 - After a refused login the agent waits ten minutes before it tries again.
 
+With `TPLINK_READ_ONLY=1` the agent only shows the switch. The switch takes changes as ordinary GET requests, so the agent does not
+go by the method: it asks for the login, the logout and the four pages it reads, and refuses everything else before it
+opens a connection. The controller is offered no VLANs; a port turned off in it is logged as a difference and not sent.
+
 ## Where the agent may run
 
 > **After a lockout, only turning the switch off and on brings it back.** By itself the agent protects **only the uplink's
