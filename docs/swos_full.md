@@ -32,11 +32,18 @@ reaches such a switch can change it.
 |---|---|
 | link, speed, duplex, name, on or off | `link.b`: `lnk`, `spd`, `dpx`, `nm`, `en` |
 | which ports are SFP+ | `link.b`: `prt`, `sfp`, `sfpo` |
-| traffic and errors | `stats.b`, or `!stats.b` where the switch has that instead: low and high words added up |
+| traffic | `stats.b`, or `!stats.b` where the switch has that instead: low and high words added up |
+| errors | the same page. Received: `rte`, `rfcs`, `rae`, `rr`, `fr` (MAC and FCS errors, jabber, runts, fragments). Sent: `tur`, `tec`, `tlc` (underruns, excessive and late collisions). Dropped: `rov` (overruns) |
+| flow control in use, each way | `link.b`: `tfct`, `rfct` |
+| SFP module: vendor, part, revision, serial number; with diagnostics also temperature, voltage, current and light | `sfp.b`: `vnd`, `pnr`, `rev`, `ser`, `tmp`, `vcc` (mV), `tbs` (mA), `tpw` and `rpw` (0.1 µW, sent as dBm) |
 | MAC addresses, each in its own VLAN | `!dhost.b`: `adr`, `vid`, `prt` |
 | spanning tree | `rstp.b`: `ena`, `role`, `cst`, `edge`, `lrn`, `fwd` |
 | PoE mode, power, voltage, current | `poe.b`: `poe`, `poes`, `pwr` and `volt` (tenths), `curr` (mA) |
 | uptime, temperature | `sys.b`: `upt` (hundredths of a second), `temp` |
+
+The counters are named as on the switch's own Errors page. They run since the switch started, and the controller lowers a port's
+score for good once one of them is not 0. A received power of -40 dBm means no light. SwOS does not say which standard a module
+follows (10GBASE-SR and so on), so that is not shown.
 
 PoE is shown with `SWOS_POE_BUDGET` set, from the switch's data sheet. The controller then also offers to change it; that is
 logged and not sent. A port set to "on" has no equivalent in UniFi and is shown without PoE.

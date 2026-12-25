@@ -1,6 +1,7 @@
 """MikroTik full SwOS backend, read-only: a CRS3xx or CSS3xx behind the UniFi controller (docs/swos_full.md).
 
-  read     link.b, rstp.b, stats.b, !dhost.b, sys.b and poe.b: ports, spanning tree, counters, MAC table, PoE
+  read     link.b, rstp.b, stats.b, !dhost.b, sys.b, sfp.b and poe.b: ports, spanning tree, counters, MAC table,
+           SFP modules, PoE
   compare  fwd.b, vlan.b, link.b, rstp.b and lacp.b against the controller's config; differences are logged
   write    nothing. ReadOnlyApi refuses every request that is not a GET, before it opens a connection
 
@@ -9,6 +10,7 @@ Full SwOS has the wire format and login of SwOS Lite (swos.py) with other names 
 """
 
 import logging
+import math
 import os
 import re
 
@@ -27,6 +29,12 @@ MODES = ("disabled", "optional", "enabled", "strict")   # VLAN mode; on SwOS Lit
 STRICT = 3
 POE_OFF, POE_ON, POE_AUTO = 0, 1, 2
 POE_POWERED = 3          # poes: 1 disabled, 2 waiting for load, 3 powered on, 4 overload, 5 short circuit
+# What counts as an error or a dropped packet, by the names of the switch's own Errors page. Pauses, collisions that were
+# retried and deferred packets are none.
+RX_ERRORS = ("rte", "rfcs", "rae", "rr", "fr")   # MAC errors, FCS errors, jabber, runts, fragments
+TX_ERRORS = ("tur", "tec", "tlc")                # underruns, excessive collisions, late collisions
+RX_DROPPED = ("rov",)                            # overruns
+NO_READING = -128        # sfp.b tmp: no module, or one without diagnostics
 STATS = ("stats.b", "!stats.b")   # the page has one name or the other, by model and version
 
 
@@ -105,7 +113,29 @@ def config(fwd, vlan, link, rstp, lacp):
 
 # --- the port table ------------------------------------------------------------------------------------------------
 
-def table(link, rstp, stats, hosts):
+def optics(page, count):
+    """[the inform's sfp_* fields] of each cage, from sfp.b. SwOS does not name the module's standard, and what it says of
+    a copper cable (a wavelength, "multi-mode fiber") is wrong, so sfp_compliance is left out."""
+    names = {"sfp_vendor": "vnd", "sfp_part": "pnr", "sfp_rev": "rev", "sfp_serial": "ser"}
+    lists(page, (*names.values(), "tmp", "vcc", "tbs", "tpw", "rpw"), count)
+    out = []
+    for i in range(count):
+        row = {ours: text(page[theirs][i]).strip() for ours, theirs in names.items()}
+        if not any(row.values()):
+            out.append({"sfp_found": False})
+            continue
+        row["sfp_found"] = True
+        celsius = page["tmp"][i] - (1 << 32 if page["tmp"][i] >> 31 else 0)
+        if celsius != NO_READING:
+            # Power is in 0.1 uW; -40 dBm, the least that can be said with it, is also no light at all.
+            row.update(sfp_temperature=celsius, sfp_voltage=page["vcc"][i] / 1000, sfp_current=page["tbs"][i],
+                       **{f"sfp_{way}power": round(10 * math.log10(max(page[f"{way[0]}pw"][i], 1) / 10000), 2)
+                          for way in ("tx", "rx")})
+        out.append(row)
+    return out
+
+
+def table(link, rstp, stats, hosts, modules=()):
     count, sfp = cages(link)
     numbers(rstp, ("ena", "lrn", "fwd", "edge"))
     lists(rstp, ("role", "cst"), count)
@@ -114,6 +144,10 @@ def table(link, rstp, stats, hosts):
     for h in hosts:
         macs.setdefault(h["prt"], []).append(
             {"mac": ":".join(re.findall("..", h["adr"])), "vlan": h["vid"], "static": False, "age": 0})
+
+    def total(names, i):
+        """The sum of the counters this version has."""
+        return sum(stats[n][i] for n in names if n in stats)
 
     def wide(name, i):
         """A counter with its high word, which older versions have for the bytes only."""
@@ -127,12 +161,16 @@ def table(link, rstp, stats, hosts):
                     "tx_packets": sum(wide(n, i) for n in ("tup", "tmp", "tbp")),
                     "rx_multicast": wide("rmp", i), "rx_broadcast": wide("rbp", i),
                     "tx_multicast": wide("tmp", i), "tx_broadcast": wide("tbp", i),
-                    "rx_errors": stats["rfcs"][i], "tx_errors": stats["tec"][i]}
+                    "rx_errors": total(RX_ERRORS, i), "tx_errors": total(TX_ERRORS, i)}
+        if "rov" in stats:
+            counters["rx_dropped"] = total(RX_DROPPED, i)
         role = swos.ROLES[rstp["role"][i]] if bit(rstp["ena"], i) and rstp["role"][i] < len(swos.ROLES) else None
         state = swos.STATES[bit(rstp["lrn"], i) + 2 * bit(rstp["fwd"], i)]
         rows.append(polled.row(
             i + 1, text(link["nm"][i]), up, swos.SPEEDS[code] if code < len(swos.SPEEDS) else 0, i in sfp,
             bit(link["dpx"], i), bit(link["en"], i), macs.get(i, []), counters,
+            flowctrl_rx=up and bit(link.get("rfct", 0), i), flowctrl_tx=up and bit(link.get("tfct", 0), i),
+            **(modules[i - sfp.start] if modules and i in sfp else {}),
             **polled.stp_fields(role, state, rstp["cst"][i], bit(rstp["edge"], i), up)))
     return rows
 
@@ -164,7 +202,7 @@ class SwosFullBackend(PolledBackend):
         self.api = ReadOnlyApi(self.host, int(os.environ.get("SWOS_PORT", "80")), os.environ["SWOS_USER"],
                                os.environ["SWOS_PW"])
         self.budget = int(os.environ.get("SWOS_POE_BUDGET", "0") or 0)
-        self._stats, self._poe, self._poe_said = None, {}, None
+        self._stats, self._poe, self._poe_said, self._sfp_said = None, {}, None, False
 
     # --- read ---------------------------------------------------------------------------------------------------
     def _read_stats(self):
@@ -182,11 +220,26 @@ class SwosFullBackend(PolledBackend):
             return found
         raise OSError(f"no counters ({problem})")
 
+    def _read_optics(self, count):
+        """The modules, or () from a switch without cages or with a page this backend does not know: the ports are shown
+        all the same."""
+        if not count:
+            return ()
+        try:
+            return optics(self.api("sfp.b"), count)
+        except (PermissionError, TimeoutError):
+            raise
+        except (*polled.ERRORS, AttributeError, TypeError) as exc:
+            if not self._sfp_said:
+                log.info("SFP modules not shown: %s", exc)
+            self._sfp_said = True
+            return ()
+
     def read_state(self):
         link, rstp, hosts, sys = (self.api(p) for p in ("link.b", "rstp.b", "!dhost.b", "sys.b"))
         stats, power = self._read_stats(), self.api("poe.b") if self.budget else None
         try:
-            rows = table(link, rstp, stats, hosts)
+            rows = table(link, rstp, stats, hosts, self._read_optics(len(cages(link)[1])))
             self._poe = poe(power) if power else {}
             system, env = {"uptime": sys["upt"] // 100}, {}
             if 0 < sys.get("temp", 0) < 128:

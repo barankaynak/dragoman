@@ -42,9 +42,12 @@ def pages():
     for k, v in {"rb": 5, "rbh": 2, "tb": 7, "rup": 10, "ruph": 1, "rmp": 20, "rbp": 30, "tup": 1, "tmp": 2, "tbp": 3,
                  "rfcs": 4, "tec": 6}.items():
         stats[k][26] = v
+    for k in ("rte", "rae", "rr", "fr", "rov", "tur", "tlc", "tcl", "tmc", "tdf", "rpp", "tpp"):
+        stats[k] = list(zero)
     return {
         "link.b": {"en": mask(*range(1, 29)) & ~mask(4), "an": mask(*range(1, 29)), "lnk": mask(*UP), "dpx": mask(*UP),
-                   "spd": each(7, p1=2, p2=1, p3=0, p5=2, p27=3), "prt": N, "sfp": 4, "sfpo": 24, "nm": names},
+                   "spd": each(7, p1=2, p2=1, p3=0, p5=2, p27=3), "prt": N, "sfp": 4, "sfpo": 24, "nm": names,
+                   "tfct": mask(1, 2, 4), "rfct": mask(2)},
         "fwd.b": {"vlan": each(3, p6=1), "vlni": each(2, p1=0, p7=1, p27=0), "dvid": each(20, p1=1, p6=1, p8=30, p27=1),
                   "fvid": mask(9)},
         "vlan.b": [{"nm": name("office"), "mbr": mask(*range(1, 29)) & ~mask(6, 8), "vid": 20, "piso": 1, "lrn": 1,
@@ -58,6 +61,13 @@ def pages():
         "poe.b": {"poe": [2, 2, 0, 1] + [2] * 20, "poes": [3, 2, 1, 3, 5] + [2] * 19, "curr": [66, 0, 0, 50] + [0] * 20,
                   "volt": [524, 0, 0, 520] + [0] * 20, "pwr": [34, 0, 0, 26] + [0] * 20},
         "stats.b": stats,
+        # An empty cage, a module with diagnostics and no light coming in, a copper cable, another module below freezing.
+        "sfp.b": {"vnd": ["", name("ACME            "), name("CABLES"), name("ACME")],
+                  "pnr": ["", name("SR-10G"), name("DAC-1M"), name("LR-10G")], "rev": ["", name("A1  "), "", ""],
+                  "ser": ["", name("SN0001"), name("SN0002"), name("SN0003")], "dat": [""] * 4,
+                  "typ": ["", name("850nm &mmf"), name("256nm &mmf"), name("1310nm &smf")], "wln": [0, 85000, 25600, 131000],
+                  "tmp": [0xffffff80, 47, 0xffffff80, 0xfffffffb], "vcc": [0, 3250, 0, 3300], "tbs": [0, 6, 0, 30],
+                  "tpw": [0, 5566, 0, 10000], "rpw": [0, 0, 0, 1000]},
         "!dhost.b": [{"adr": "020000000001", "vid": 20, "prt": 0}, {"adr": "020000000002", "vid": 30, "prt": 0},
                      {"adr": "020000000003", "vid": 20, "prt": 26}],
     }
@@ -119,6 +129,63 @@ class SwosFullTest(unittest.TestCase):
                                               "tx_broadcast", "rx_errors", "tx_errors")},
                          {"rx_bytes": 5 + (2 << 32), "tx_bytes": 7, "rx_packets": 60 + (1 << 32), "tx_packets": 6,
                           "rx_multicast": 20, "tx_broadcast": 3, "rx_errors": 4, "tx_errors": 6})
+
+    def test_errors_and_drops_are_added_up(self):
+        self.start()
+        stats = self.switch.pages["stats.b"]
+        for i, k in enumerate(("rte", "rfcs", "rae", "rr", "fr", "tur", "tec", "tlc", "rov")):
+            stats[k][0] = 1 << i
+        for k in ("tcl", "tmc", "tdf", "rpp", "tpp"):   # no errors
+            stats[k][0] = stats[k][1] = 1000
+        rows = self.rows()
+        self.assertEqual([rows[1][k] for k in ("rx_errors", "tx_errors", "rx_dropped")], [0b11111, 0b11100000, 1 << 8])
+        self.assertEqual([rows[2][k] for k in ("rx_errors", "tx_errors", "rx_dropped")], [0, 0, 0])
+
+    def test_an_error_counter_the_version_lacks(self):
+        self.start()
+        for k in ("rte", "rov", "tur"):
+            del self.switch.pages["stats.b"][k]
+        row = self.rows()[27]
+        self.assertEqual((row["rx_errors"], row["tx_errors"], "rx_dropped" in row), (4, 6, False))
+
+    def test_flow_control(self):
+        self.start()
+        rows = self.rows()   # port 4 has no link
+        self.assertEqual([(rows[p]["flowctrl_tx"], rows[p]["flowctrl_rx"]) for p in (1, 2, 3, 4)],
+                         [(True, False), (True, True), (False, False), (False, False)])
+        del self.switch.pages["link.b"]["tfct"], self.switch.pages["link.b"]["rfct"]
+        self.assertFalse(self.b.read_state()[0][1]["flowctrl_tx"])
+
+    def test_sfp_modules(self):
+        self.start()
+        rows = self.rows()
+        got = {p: {k: v for k, v in rows[p].items() if k.startswith("sfp_")} for p in rows}
+        self.assertEqual(got[1], {})
+        self.assertEqual(got[25], {"sfp_found": False})
+        self.assertEqual(got[26], {"sfp_found": True, "sfp_vendor": "ACME", "sfp_part": "SR-10G", "sfp_rev": "A1",
+                                   "sfp_serial": "SN0001", "sfp_temperature": 47, "sfp_voltage": 3.25, "sfp_current": 6,
+                                   "sfp_txpower": -2.54, "sfp_rxpower": -40.0})
+        self.assertEqual(got[27], {"sfp_found": True, "sfp_vendor": "CABLES", "sfp_part": "DAC-1M", "sfp_rev": "",
+                                   "sfp_serial": "SN0002"})
+        self.assertEqual([got[28][k] for k in ("sfp_temperature", "sfp_txpower", "sfp_rxpower")], [-5, 0.0, -10.0])
+
+    def test_ports_are_shown_without_the_sfp_page(self):
+        for page in (None, {}, [], {"vnd": ""}, {"vnd": [""] * 4}):
+            with self.subTest(page=page):
+                self.start()
+                if page is None:
+                    del self.switch.pages["sfp.b"]
+                else:
+                    self.switch.pages["sfp.b"] = page
+                with self.assertLogs("dragoman.swos_full", "INFO") as logs:
+                    rows = self.rows()
+                    self.b.read_state()
+                self.assertEqual(len([line for line in logs.output if "SFP modules" in line]), 1)
+                self.assertEqual((len(rows), rows[27]["sfp_found"], rows[26]["sfp_found"]), (28, True, False))
+        self.start()
+        self.switch.pages["link.b"].update(sfp=0, sfpo=0)
+        self.rows()
+        self.assertNotIn(("GET", "sfp.b"), self.switch.requests)
 
     def test_a_mac_address_is_shown_in_its_own_vlan(self):
         self.start()
