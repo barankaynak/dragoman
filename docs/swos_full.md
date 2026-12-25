@@ -1,7 +1,8 @@
 # MikroTik full SwOS backend
 
 > **A starting point.** It has read one CRS328-24P-4S+ on SwOS 2.20 right, all 28 ports,
-> and a UniFi Cloud Gateway Fiber has adopted it. **Changing a switch has only run against a simulated one.**
+> and a UniFi Cloud Gateway Fiber has adopted it. **Changing it has only been tried by hand on one empty
+> port of that switch**, never from the controller.
 
 `DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx) in the controller, over the API its own web page
 uses. **It does not change the switch** unless `SWOS_APPLY=1` is set: it sends GET requests only, and refuses anything else before
@@ -80,6 +81,9 @@ in `SWOS_PROTECT` until you trust it.
 - A port whose default VLAN is 1 without being a member of it is what the controller calls "Default" there, and is left so: VLAN 1 is
   not added.
 - A port switched off in the controller keeps its VLANs on the switch.
+- After a write the switch saves its settings anew. On the real switch, writes to `rstp.b`, `poe.b`, `vlan.b` and `fwd.b` also changed the
+  fixed speed (`spdc`) stored for the copper ports, to the value `link.b` had shown all along, and added three fields to `sys.b` in
+  `backup.swb`. The speed is used only once negotiation is turned off.
 - Not written: a PoE port that is forced on, ports in a link aggregation, the bridge priority, speeds, a tagged VLAN 1 on a port
   without an untagged VLAN.
 
@@ -99,5 +103,7 @@ only while every setting on it looks as expected. Pages other than `vlan.b`, `fw
 ## Proven, and not
 
 On a CRS328-24P-4S+ with SwOS 2.20: links, speeds, counters, MAC addresses, PoE and the VLANs of all ports read as in the switch's
-own settings pages, and power equals voltage times current. Adopted over inform as a USW Pro HD 24 PoE. Not proven: any
-write to a real switch, link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.
+own settings pages, and power equals voltage times current. Adopted over inform as a USW Pro HD 24 PoE. Each of the five pages
+has been written there with the agent's own requests (spanning tree, PoE, an access VLAN, name and off for one empty port) and put
+back; no other port lost its link. Not proven: a change that comes from the controller, traffic on a changed port, a PoE power cycle,
+link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.

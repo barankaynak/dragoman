@@ -66,7 +66,19 @@ class WriteApi(ReadOnlyApi):
         return super()._once(method, path, body, auth)
 
     def post(self, page, value):
-        swos.Api.__call__(self, "POST", page, value)
+        """The challenge comes from a GET, so the only POST the switch ever sees is the one with the login and the settings."""
+        path = f"/{page}"
+        if page not in plan.PAGES:
+            raise AssertionError(f"POST {path}: the full SwOS backend is read-only there")
+        body = swos.encode(value)
+        status, challenge, _ = self._once("GET", path, None)
+        if status != 401:
+            raise OSError(f"GET {path}: HTTP {status} without a login")
+        status, _, _ = self._once("POST", path, body, self._authorization("POST", path, challenge))
+        if status == 401:
+            raise PermissionError(f"{self.host} refused the login (SWOS_USER, SWOS_PW)")
+        if status != 200:
+            raise OSError(f"POST {path}: HTTP {status}")
 
 
 def lists(page, names, count):

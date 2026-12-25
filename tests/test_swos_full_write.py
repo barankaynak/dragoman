@@ -40,6 +40,8 @@ def pages():
 
 class Handler(test_swos_full.Handler):
     def do_POST(self):
+        if not self.headers.get("Authorization"):
+            self.server.wrong.append((self.path, "a POST without a login"))
         test_swos.Handler.do_GET(self)
 
     def keep(self, page, body):
@@ -300,6 +302,11 @@ class Refusing(Case):
         self.assertFalse(hasattr(self.b.api, "post"))
         self.assertRaises(AssertionError, self.b.push, None, None)
         self.assertEqual(self.switch.requests, [])
+
+    def test_a_login_the_switch_refuses(self):
+        self.start(SWOS_PW="other")
+        self.assertRaises(PermissionError, self.b.api.post, "rstp.b", {"ena": 1})
+        self.assertEqual((self.switch.posts, self.switch.wrong), ([], []))
 
     def test_hold_and_no_apply(self):
         self.start(first="hold")
