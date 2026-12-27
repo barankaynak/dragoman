@@ -108,5 +108,6 @@ only while every setting on it looks as expected. Pages other than `vlan.b`, `fw
 On a CRS328-24P-4S+ with SwOS 2.20: links, speeds, counters, MAC addresses, PoE and the VLANs of all ports read as in the switch's
 own settings pages, and power equals voltage times current. Adopted over inform as a USW Pro HD 24 PoE. Each of the five pages
 has been written there with the agent's own requests (spanning tree, PoE, an access VLAN, name and off for one empty port) and put
-back; no other port lost its link. From the controller, a name, an access VLAN
-and a PoE power cycle have run on three ports, two of them in use. Not proven: traffic in the new VLAN, link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.
+back; no other port lost its link. From the controller, a name, an access VLAN with its "VLAN Receive", a PoE power cycle, and a port
+switched off and on again have run there. A device on a port moved to another VLAN got an address there and answered. Not proven:
+changing the tagged VLANs of a port in use, link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.
