@@ -482,7 +482,7 @@ class SwosFullBackend(PolledBackend):
                 log.info("  %s %s", page, swos.encode(value))
                 sent.append(page)
                 self.api.post(page, value)
-            left = self._differs(want)
+            left = self.differs(want, CONFIRM)
         except polled.ERRORS as exc:
             left = f"a write failed: {exc}"
         if not left:
@@ -493,25 +493,12 @@ class SwosFullBackend(PolledBackend):
                 self.api.post(page, value)
             except polled.ERRORS as exc:
                 log.info("translator: %s did not take %s back (%s)", self.host, page, exc)
-        left = self._differs(live)
+        left = self.differs(live, CONFIRM)
         if left:
             log.info("WARNING: the old settings of %s are not confirmed (%s): check its web page", self.host, left)
             return None
         log.info("translator: %s runs its settings from before the change again", self.host)
         return False
-
-    def _differs(self, want):
-        """What still differs from `want` after CONFIRM seconds, in words; empty once the switch reads back as it."""
-        end, left = time.monotonic() + CONFIRM, "never read back"
-        while time.monotonic() < end:
-            try:
-                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
-                if not left:
-                    return ""
-            except polled.ERRORS as exc:
-                left = str(exc)
-            time.sleep(2)
-        return left
 
     def apply(self, system_cfg):
         result = super().apply(system_cfg)

@@ -91,6 +91,8 @@ def refusals(want, live, raw, uplink, protect=frozenset(), own=frozenset(), gone
         return out
     if not uplink:
         out.append("SWOS_UPLINK is not set, so the port that must stay reachable is not known")
+    else:
+        out += portcfg.no_link(uplink, {i + 1 for i in range(raw.count) if bit(raw.link.get("lnk", 0), i)}, "SWOS_UPLINK")
     fwd = _pages(want, live, raw)["fwd.b"]
     kept = {i for i in frozenset(protect) | {uplink} - {0, None} if not _only_own_vlans(i, want, live, raw, fwd, own, gone)}
     out += portcfg.protected(want, live, kept & {uplink}, "SWOS_UPLINK")

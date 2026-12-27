@@ -48,10 +48,10 @@ score for good once one of them is not 0. A received power of -40 dBm means no l
 follows (10GBASE-SR and so on), so that is not shown.
 
 PoE is shown with `SWOS_POE_BUDGET` set, from the switch's data sheet. The controller then also offers to change it; that is
-logged and not sent. A port set to "on" has no equivalent in UniFi and is shown without PoE.
+only logged without `SWOS_APPLY=1`. A port set to "on" has no equivalent in UniFi and is shown without PoE.
 
 Names, VLANs, spanning tree and PoE set in the controller are compared with the switch, and the differences are logged. UniFi
-shows such a setting as applied although it never reaches the switch.
+shows such a setting as applied although it reaches the switch only with `SWOS_APPLY=1`.
 
 ### VLANs in the controller
 
@@ -61,7 +61,7 @@ the defaults, whatever the switch does. By default the backend claims no VLANs, 
 
 With `SWOS_SHOW_VLANS=1` it claims them. The ports can then be set in the controller as they are on the switch, by hand or with
 `CONTROLLER_URL` (`docs/seed.md`), and the log names each port that differs. The price is a control that does nothing: a VLAN
-changed in the controller looks applied there and is only logged here.
+changed in the controller looks applied there and is only logged here, until `SWOS_APPLY=1` is set.
 
 ## Changing the switch
 
@@ -72,7 +72,8 @@ in `SWOS_PROTECT` until you trust it.
 - **SwOS undoes nothing by itself.** A change that cuts the agent off stays until somebody reaches the switch another way, in the
   worst case with a factory reset. So `SWOS_UPLINK` is required and nothing on that port is ever changed, not its name either, but
   for a new network (below). `SWOS_PROTECT` does the same for other ports: put the port of the machine the agent runs on there, and
-  every switch and access point. A config that would change such a port is refused whole.
+  every switch and access point. A config that would change such a port is refused whole. So is every config while the uplink port
+  has no link, as the number is then wrong.
 - **A new network.** UniFi puts it, tagged, on every port that allows all networks, mostly the uplink too. So a VLAN that the switch
   does not have yet, or that the agent has added, may be added to the uplink and the protected ports as well. The VLANs they carry, and
   all their other settings, stay as they are.

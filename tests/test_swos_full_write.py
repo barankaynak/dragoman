@@ -287,6 +287,12 @@ class Refusing(Case):
         self.assertIs(self.apply(p3={"native": 30}), False)
         self.assertEqual(self.sent(), [])
 
+    def test_an_uplink_without_a_link(self):
+        self.start(change=lambda s: s["link.b"].update(lnk=s["link.b"]["lnk"] & ~mask(UPLINK)))
+        self.assertIs(self.apply(p3={"native": 30}), False)
+        self.assertIn("port 27 (SWOS_UPLINK) has no link", self.said)
+        self.assertEqual(self.sent(), [])
+
     def test_a_protected_port_is_never_changed(self):
         self.start(protect="2-28")
         for change in ({"native": 30}, {"tagged": {30}}, {"enabled": False}, {"name": "Other"}, {"stp": False}, {"poe": "shutdown"}):

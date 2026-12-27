@@ -1,6 +1,6 @@
 # Ubiquiti EdgeSwitch backend
 
-> **A starting point.** On a real switch, an ES-16-XG on firmware 1.12.2 (issue #83), it has shown the switch and set VLANs. **The other
+> **A starting point.** On a real switch, an ES-16-XG on firmware 1.12.2 (issue #83), it has shown the switch and set most of what the agent can set. **The other
 > changes have run only on a simulated switch**, with commands from Ubiquiti's command reference and forum. Read "Trying it safely"
 > first, and use a switch whose loss would not hurt.
 
@@ -76,7 +76,7 @@ the switch before every inform, about every 15 to 35 seconds as the controller a
 ## Where the agent may run
 
 > **After a lockout, only turning the switch off and on brings it back.** By itself the agent protects **only the uplink**: its
-> link, its untagged VLAN and the VLAN the switch is managed in. Every other port is the controller's to change.
+> link, its PoE, its untagged VLAN and the VLAN the switch is managed in. Every other port is the controller's to change.
 
 So the machine that runs the agent, the UniFi controller, and everything between them and the switch must reach the switch through
 the uplink (`EDGESWITCH_UPLINK`), in a VLAN that stays on it. If one of them has to be on another port, name that port in
@@ -106,8 +106,8 @@ refused whole, with the reason in the log. A new network in UniFi is a change to
 | port disabled | `shutdown` |
 | spanning tree on a port, edge port | `spanning-tree port mode`, `spanning-tree edgeport`, `spanning-tree auto-edge` |
 | STP priority | `spanning-tree mst priority 0`. Spanning tree is switched on when it is off; it is never switched off |
-| port isolation | `switchport protected 0`: isolated ports reach every port but each other |
-| storm control | `storm-control broadcast`, `multicast` or `unicast`, as a `level` in percent or a `rate` in packets per second |
+| port isolation | `switchport protected 0`: isolated ports reach every port but each other. Read back from `show running-config interface`, as 1.12.2 says `Protected Port: False` of an isolated port |
+| storm control | `storm-control broadcast`, `multicast` or `unicast`, as a `level` in percent or a `rate` in packets per second, and then the same without either: on 1.12.2 a threshold alone does not switch it on |
 | link speed | `speed 10G full-duplex` and the like, or `auto-negotiate` ("Forced speed", below) |
 | egress rate limit | `traffic-shape`, in whole percents of the line rate (below) |
 | IGMP snooping of a network | `set igmp <id>` in `vlan database`, and `set igmp` for the switch. Not the querier |
@@ -129,9 +129,12 @@ A port whose mode cannot do what UniFi asks is put in general mode, except the u
 **Forced speed.** **A speed that the module, the cable or the other end cannot do takes the link down**, and UniFi does not warn of it. The agent
 writes a `WARNING` with every port it holds to a speed. It **never changes the speed of the uplink**, nor of a port in an aggregation with it,
 whatever UniFi says: set that on the switch. Name other ports you need in `EDGESWITCH_PROTECT`. The switch has 10, 100, 1000, 10000 and 40000
-Mbit/s, not all of them on every port; one that a port refuses is taken back like any other change.
+Mbit/s, not all of them on every port; one that a port refuses is taken back like any other change. **The ports of an ES-16-XG do 1 and
+10 Gbit/s, its SFP+ ports 2.5 Gbit/s as well**, for modules of that speed. Its command line takes 10 and 100 Mbit/s too, but then stops
+answering. The agent sends neither, leaves the port as it is, and tells UniFi which speeds each port has. The command for 2.5 Gbit/s is from the text of
+firmware 1.12.2. On other models the agent does not set 2.5 Gbit/s.
 
-**Rate limits.** The switch has whole percents of the line rate only, so the least on a 10 Gbit/s link is 100 Mbit/s. The agent takes the
+**Rate limits.** UniFi does not let you enter more than 1000 Mbit/s. The switch has whole percents of the line rate only, so the least on a 10 Gbit/s link is 100 Mbit/s. The agent takes the
 nearest one and logs what it became; from 99.5% on there is no limit. When the link comes up at another speed the share is worked out again,
 which can take up to 10 minutes. Without a link the agent reckons with 1 Gbit/s.
 
@@ -142,7 +145,7 @@ comes out of an aggregation gets all its own settings again. Set up the other en
 Not translated, and not offered to the controller: BPDU guard (the switch has it for all ports at once only), jumbo
 frames and port mirroring. VLANs that UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
 A port whose `show spanning-tree interface detailed` the agent cannot read keeps its spanning tree as it is. When it can read none, or not
-the switch's own, UniFi is not offered spanning tree and shows every port as Non-Participant; the log names the command. Storm control, rate
+the switch's own, UniFi is not offered spanning tree and shows every port as Non-Participant; the log names the command. Isolation, storm control, rate
 limits and IGMP snooping are not offered either when the switch does not say how they are set; everything else goes on working. IGMP snooping is read
 for up to 64 VLANs; `DEVICE_FEATURES_OFF=igmp-snooping` leaves it to the switch.
 
@@ -162,9 +165,9 @@ A config is refused whole, with the reason in the log, when
 
 ## PoE
 
-Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: nobody has run it on a switch with PoE. The controller then
-shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. It is not done on the uplink or on a
-port in `EDGESWITCH_PROTECT`.
+Off unless `EDGESWITCH_POE=1`, and written from the command reference alone: we have no report from a switch with PoE yet. The controller then
+shows the power per port and offers PoE Off and Power Cycle, which switches a port off for 5 seconds. Neither is
+done on the uplink or on a port in `EDGESWITCH_PROTECT`.
 
 **Passive 24 V is never switched on by the agent**, as it can damage a device that does not expect it. A port that has it keeps it while
 UniFi says Auto. Switched off in UniFi and on again, it comes back as Auto (802.3af/at): set passive 24 V on the switch.
@@ -196,12 +199,17 @@ With `CONTROLLER_URL` set the agent writes the switch's own settings into the co
 On a real ES-16-XG with firmware 1.12.2, adopted by a UniFi OS console as a `USXG` (issue #83, Network 11.1.65):
 
 - **shown**: the ports, the links and speeds of SFP+ and copper ports, a client, traffic, uptime, temperature and fan level;
+- **shown since 0.19.0**: spanning tree, SFP+ optics, CPU and memory;
 - **changed**: the networks of UniFi made as VLANs, and the VLANs of a port in general mode: untagged only, tagged only, both, and back.
-  A client with tagged and untagged interfaces reached them. The commands the agent sent and the running config after them agree.
+  A client with tagged and untagged interfaces reached them. The commands the agent sent and the running config after them agree;
+- **changed, with 0.20.0**: a port's name, a port off and on, IGMP snooping of a network, a port held to 1000 Mbit/s and back to automatic,
+  an egress limit, Reset Stats, saving, and Restart, after which the changes were still there;
+- **changed, with 0.21.0-rc.1**: isolation, with two clients that could not ping each other afterwards, and storm control in percent, in
+  packets per second, and off again.
 
 The parsers read whole recordings correctly:
 
-- from that ES-16-XG on 1.12.2: `show interfaces switchport` (every port in general mode, VLAN 1 only), `show interface
+- from that ES-16-XG on 1.12.2: `show running-config interface` of an isolated port, `show storm-control all`, `show interfaces switchport` (every port in general mode, VLAN 1 only), `show interface
   counters`, `show mac-addr-table`, `show lldp remote-device all`, `show spanning-tree interface detailed` of two ports with a link,
   and the two `show fiber-ports optics` commands;
 - from an ES-16-XG on 1.7.4, published by the Ansible project (`NOTICE`): `show interfaces status all`, `show interfaces
@@ -223,7 +231,6 @@ name, a disabled port, an aggregation of two ports, spanning tree off and an edg
 IGMP snooping, a forced speed and a rate limit. It was also
 upgraded in place from 0.17.1 and from 0.18.0-rc.1; the upgrade itself changed nothing on the switch.
 
-Not proven on a real switch: names, ports on or off, spanning tree (also showing it in UniFi), isolation, storm control, IGMP snooping, forced
-speeds and going back to automatic, rate limits, the buttons for Reset Stats and Restart, CPU and memory, saving, taking a change back, any other
+Not proven on a real switch: changing spanning tree, 2.5 Gbit/s set by the agent and a link with a 2.5 Gbit/s module, whether an egress limit or storm control holds the traffic to it, taking a change back, any other
 model, a port-channel with members, ports in access and trunk mode, PoE, seeding with
 `CONTROLLER_URL`, and the drawing of the other models above.

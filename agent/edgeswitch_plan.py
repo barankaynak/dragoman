@@ -15,7 +15,7 @@ import portcfg
 
 MAX_VID, MAX_VLANS, MAX_MEMBERS = 4093, 255, 8
 BRIDGE, SNOOPING, VLAN = "bridge", "snooping", "vlan"
-SPEEDS = {10: "10", 100: "100", 1000: "1000", 10000: "10G", 40000: "40G"}
+SPEEDS = {10: "10", 100: "100", 1000: "1000", 2500: "2.5G", 10000: "10G", 40000: "40G"}
 GROUP = 0                       # the protected ports group that UniFi's port isolation uses
 ACCEPT = {"all": "all", "tagged": "vlanonly", "untagged": "admituntaggedonly"}
 EDGE = {"enabled": ["spanning-tree edgeport"], "auto": ["no spanning-tree edgeport", "spanning-tree auto-edge"],
@@ -223,8 +223,12 @@ def port_steps(a, b, every=frozenset()):
         if b.protected != a.protected or every:
             out.append(f"{'' if b.protected else 'no '}switchport protected {GROUP}")
     kinds = {x.split()[0] for x in b.storm}
-    out += [f"no storm-control {x.rpartition(' ')[0]}" for x in sorted(a.storm - b.storm) if x.split()[0] not in kinds]
-    out += [f"storm-control {x}" for x in sorted(b.storm - a.storm)]
+    # The reference says that a threshold also switches it on, and its `no` off. 1.12.2 does not do the first, so both are sent.
+    for x in sorted(a.storm - b.storm):
+        if x.split()[0] not in kinds:
+            out += [f"no storm-control {x.split()[0]}", f"no storm-control {x.rpartition(' ')[0]}"]
+    for x in sorted(b.storm - a.storm):
+        out += [f"storm-control {x}", f"storm-control {x.split()[0]}"]
     if b.shape != a.shape:
         out.append(f"traffic-shape {b.shape}" if b.shape else "no traffic-shape")
     if b.speed != a.speed:
@@ -273,8 +277,8 @@ def steps(now, to, make=(), drop=(), known=frozenset()):
 def _uplink(mapped, want, live, now, uplink, up, management):
     if not uplink:
         return ["EDGESWITCH_UPLINK is not set, and the agent writes only when it knows the uplink for sure"]
-    if uplink not in up:
-        return [f"port {uplink} (EDGESWITCH_UPLINK) has no link, so it is not the port that leads to the agent"]
+    if no := portcfg.no_link(uplink, up, "EDGESWITCH_UPLINK"):
+        return no
     w, l, out = want.ports[uplink], live.ports[uplink], []
     if not w.enabled:
         out.append(f"port {uplink} is the uplink and would be disabled")
@@ -294,7 +298,7 @@ def _uplink(mapped, want, live, now, uplink, up, management):
         out.append(f"port {uplink} is the uplink and would have to leave {s.mode} mode: do that on the switch")
     if w.stp != l.stp:
         out.append(f"port {uplink} is the uplink and its spanning tree would be switched {'on' if w.stp else 'off'}")
-    return out
+    return out + portcfg.powerless(want, live, uplink)
 
 
 def refusals(mapped, want, live, now, uplink, up, management):

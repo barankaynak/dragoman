@@ -18,24 +18,41 @@ your UniFi gear.
 
 ## Does it work with my switch?
 
-| Switch | What it can do | What it has run on | Guide |
-|---|---|---|---|
-| **Cisco Catalyst 3850** | Show and change: **working** | Two real switches, one carrying production traffic | [cisco](docs/cisco.md) |
-| **OpenWrt**, Realtek RTL9302D | Show and change: **working** | One real switch, in daily use | [switch](docs/switch.md) |
-| **OpenWrt**, other switches | Show and change: starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
-| **MikroTik**, RouterOS 7 | Show and change: starting point | Showing: a real CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
-| **MikroTik**, SwOS Lite | Show and change: starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
-| **MikroTik**, full SwOS (CRS3xx, CSS3xx) | Show: starting point. Change: experiment, off by default | Showing: one real CRS328-24P-4S+, adopted by a UniFi Cloud Gateway Fiber. Changing: ports in use on it | [swos_full](docs/swos_full.md) |
-| **TP-Link** Easy Smart | Show and change: starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
-| **Juniper** EX and QFX (ELS) | Show and change: starting point | A virtual switch only | [junos](docs/junos.md) |
-| **Brocade, Ruckus** ICX | Show and change: starting point | Showing: a real ICX7250. Changing: a simulated switch only | [fastiron](docs/fastiron.md) |
-| **Ubiquiti EdgeSwitch** | Show and change: starting point | One real ES-16-XG: showing, and VLANs on a port | [edgeswitch](docs/edgeswitch.md) |
-| **Horaco**, Sodola, keepLINK and similar 2.5G | Show and change: starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
-| **TP-Link Omada, Netgear**, others with SNMP | Show only: starting point | Other makers' virtual switches; no TP-Link or Netgear | [snmp](docs/snmp.md) |
+| Switch | Show | Change | Reported or tested on | Guide |
+|---|---|---|---|---|
+| **Cisco Catalyst 3850** | **Working** | **Working** | Two real switches, one carrying production traffic | [cisco](docs/cisco.md) |
+| **Cisco Catalyst 3650** | Starting point | Starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
+| **OpenWrt**, Realtek RTL9302D | **Working** | **Working** | One real switch, in daily use | [switch](docs/switch.md) |
+| **OpenWrt**, other switches | Starting point | Starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
+| **MikroTik**, RouterOS 7 | **Working** | Starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
+| **MikroTik**, SwOS Lite | Starting point | Starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
+| **MikroTik**, full SwOS (CRS3xx, CSS3xx) | Starting point | Option, off by default: starting point | One real CRS328-24P-4S+ on a UCG Fiber; changes on ports in use | [swos_full](docs/swos_full.md) |
+| **TP-Link** Easy Smart | Starting point | Starting point | One real TL-SG108PE; changes on an unused port | [tplink](docs/tplink.md) |
+| **Juniper** EX and QFX (ELS) | Starting point | Starting point | A virtual switch only | [junos](docs/junos.md) |
+| **Brocade, Ruckus** ICX | **Working** | Starting point | Showing: a real ICX7250. Changing: a simulated switch only, no report yet | [fastiron](docs/fastiron.md) |
+| **RTLPlayground** (RTL8372/RTL8373) | Starting point | Starting point | Showing: two real POE-2G040210GSM (PoE needs PR #1116). Changing: mock only | [rtlplayground](docs/rtlplayground.md) |
+| **Ubiquiti EdgeSwitch** | Starting point | Starting point | One real ES-16-XG: showing, VLANs and most port settings | [edgeswitch](docs/edgeswitch.md) |
+| **Cisco SG350**, 350 and 550 series | Starting point | Starting point | A simulated switch only; no report yet | [sg350](docs/sg350.md) |
+| **Horaco**, Sodola, keepLINK and similar 2.5G | Starting point | Starting point | Showing: a real HC-SWTGW218AS. Changing: the makers' firmware in an emulator only | [horaco](docs/horaco.md) |
+| **TP-Link Omada, Netgear**, others with SNMP | Starting point | No, except a [GS348T](docs/gs348t.md) as an option | Two real Netgear GS348T; no report from a TP-Link yet | [snmp](docs/snmp.md) |
+| **Older Cisco Catalysts** with classic IOS: 2960, 3560, 3750 | **Working** | Option, off by default: starting point | Showing: a real 3560V2 and three 2960-X. Changing: one real 2960-X (VLANs, tagging, names) | [snmp](docs/snmp.md#classic-ios), [changing it](docs/catalyst-snmp.md) |
+| **EnGenius Private Cloud (EPC)** APs | Starting point | No | Four real APs (EWS356-FIT, EWS276-FIT) on EPC 1.8.8 and a UCG Fiber | [engenius](docs/engenius.md) |
 
+**Have a Cisco SG350, a Catalyst 3650, or an older Catalyst you want to change from UniFi? Testers wanted.** They are new in 0.23.0. We have no report from a real SG350 or 3650 yet, and
+one of changing an older Catalyst. Nothing is changed until you turn that on, so start by only looking, and send a [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
+
+**Netgear GS348T:** as an option, off by default, the SNMP backend can also change it: VLANs, port on or off, port names. A starting
+point, run on two real switches ([gs348t](docs/gs348t.md)).
+
+**An unmanaged switch:** as an experiment, a TP-Link TL-SG108, which has no management at all, shows up in UniFi with an ESP32 wired to its board, and takes VLANs, spanning tree, 802.1X by MAC
+address, port on or off, speed and storm limits, isolation and a mirror from it. One switch, and you have to open it ([esp32](docs/esp32.md)).
+
+- **Reported or tested on** is what we know of. Others run dragoman without telling us, so "no report yet" does not mean that nobody has tried it. If yours works,
+  or doesn't, [tell us](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md).
+- **Show** is what UniFi displays: ports, links, speeds, traffic and clients. **Change** is what you set in UniFi reaching the switch.
 - **Working** means used on a real network. Each guide says what was proven and what was not.
-- **Starting point** means expect rough edges and missing features. Don't put one on a network you need.
-- **Show only** means nothing you set in UniFi reaches the switch, even though UniFi shows the setting as applied.
+- **Starting point** means expect rough edges and missing features. Under Change, it also means: leave changes off on a network you need.
+- **No** under Change means nothing you set in UniFi reaches the switch, even though UniFi shows the setting as applied. That is also so on any other switch until you turn changes on.
 
 Not listed? See [Help wanted](#help-wanted).
 
@@ -48,7 +65,7 @@ Not listed? See [Help wanted](#help-wanted).
   host only you can reach.
 - **It starts in dry run.** It logs what it would change and changes nothing until you turn that on.
 - **Have another way into the switch**, such as its serial console, before you let it make changes. OpenWrt, RouterOS and
-  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco, EdgeSwitch and ICX can't, so read "Where the agent may run"
+  Juniper undo a change that cuts dragoman off. SwOS Lite, TP-Link Easy Smart, Horaco, RTLPlayground, EdgeSwitch, ICX and SG350 can't, so read "Where the agent may run"
   in their guides. Manage a Catalyst through its management port.
 
 It was tested with UniFi Network 10.6 (self-hosted) and 11.2 (UDM Pro); some switches with other versions, as their guides say.
@@ -71,9 +88,8 @@ and take a backup. This example is for MikroTik RouterOS.
    cp mikrotik.env switch.env
    ```
 
-   For another switch, copy its file instead: `switch-a.env` (Catalyst), `mikrotik-swos.env`, `mikrotik-swos-full.env`,
-   `tplink.env`, `juniper.env`,
-   `icx.env`, `edgeswitch.env`, `horaco.env` or `snmp.env`.
+   For another switch, copy its file instead: `switch-a.env` or `catalyst-3650-48.env` (Catalyst), `mikrotik-swos.env`, `mikrotik-swos-full.env`, `tplink.env`, `juniper.env`,
+   `icx.env`, `edgeswitch.env`, `sg350.env`, `horaco.env`, `rtlplayground.env` or `snmp.env`.
 
 2. Edit the files:
    - `switch.env`: the switch's address, login name, ports and uplink. Change the last three bytes of `DEVICE_MAC`: it must be
@@ -118,34 +134,34 @@ On anything but the RTL9302D, read [Using it on another switch](docs/switch.md#u
 
 What you can set from UniFi. The show-only switches are left out.
 
-| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Horaco | Juniper | EdgeSwitch | ICX |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | ✅ |
-| Port speed | ✅ | ✅ | – | – | – | some | – | ✅ | – |
-| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | some | ✅ | ✅ | ✅ |
-| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ |
-| Loop protection | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ |
-| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | some | – | ✅ | – |
-| IGMP snooping | ✅ | ✅ | ✅ | – | – | some | – | ✅ | ✅ |
-| Port isolation | ✅ | ✅ | – | – | – | some | – | ✅ | ✅ |
-| Port mirroring | ✅ | ✅ | – | – | – | some | – | – | – |
-| Storm control | ✅ | ✅ | – | – | – | some | – | ✅ | – |
-| Egress rate limits | ✅ | ✅ | – | – | – | some | – | ✅ | – |
-| Jumbo frames | ✅ | ✅ | – | – | – | – | – | – | – |
-| DHCP snooping | ✅ | ✅ | – | – | – | – | – | – | – |
-| Port security | ✅ | ✅ | – | – | – | – | – | – | – |
-| Blocked clients | ✅ | ✅ | – | – | – | – | – | – | – |
-| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – | – | – | – |
-| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – | – | – | – |
-| ACL rules by IP address | ✅ | ✅ | – | – | – | – | – | – | – |
-| ACL rules by MAC address | ✅ | – | – | – | – | – | – | – | – |
-| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – | – | – |
-| QoS profiles | opt-in | – | – | – | – | – | – | – | – |
-| PoE | untested | – | untested | – | – | – | – | untested | untested |
-| Reset port counters | ✅ | ✅ | ✅ | – | – | some | ✅ | ✅ | ✅ |
-| Restart the switch | opt-in | opt-in | opt-in | – | – | some | opt-in | opt-in | – |
+| | OpenWrt | Catalyst | RouterOS | SwOS Lite | TP-Link | Horaco | Juniper | EdgeSwitch | ICX | RTLPlayground | SG350 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port names | ✅ | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Port speed | ✅ | ✅ | – | – | – | some | – | ✅ | – | – | – |
+| Spanning tree | ✅ | ✅ | ✅ | ✅ | – | some | ✅ | ✅ | ✅ | – | ✅ |
+| Edge ports, BPDU guard | ✅ | ✅ | ✅ | – | – | – | ✅ | – | ✅ | – | ✅ |
+| Loop protection | ✅ | ✅ | ✅ | – | – | – | – | – | ✅ | – | – |
+| Link aggregation (LACP) | opt-in | ✅ | ✅ | – | – | some | – | ✅ | – | – | – |
+| IGMP snooping | ✅ | ✅ | ✅ | – | – | some | – | ✅ | ✅ | – | – |
+| Port isolation | ✅ | ✅ | – | – | – | some | – | ✅ | ✅ | – | ✅ |
+| Port mirroring | ✅ | ✅ | – | – | – | some | – | – | – | – | – |
+| Storm control | ✅ | ✅ | – | – | – | some | – | ✅ | – | – | – |
+| Egress rate limits | ✅ | ✅ | – | – | – | some | – | ✅ | – | – | – |
+| Jumbo frames | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| DHCP snooping | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| Port security | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| Blocked clients | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| 802.1X with RADIUS | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| Voice VLAN (LLDP-MED) | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| ACL rules by IP address | ✅ | ✅ | – | – | – | – | – | – | – | – | – |
+| ACL rules by MAC address | ✅ | – | – | – | – | – | – | – | – | – | – |
+| Routing, static routes, DHCP server | opt-in | ✅ | – | – | – | – | – | – | – | – | – |
+| QoS profiles | opt-in | – | – | – | – | – | – | – | – | – | – |
+| PoE | untested | – | untested | – | – | – | – | untested | untested | untested | – |
+| Reset port counters | ✅ | ✅ | ✅ | – | – | some | ✅ | ✅ | ✅ | – | ✅ |
+| Restart the switch | opt-in | opt-in | opt-in | – | – | some | opt-in | opt-in | – | – | – |
 
 ✅ built in · **some** on the models and firmwares its guide names · **opt-in** off until you turn it on in the settings · **untested** written, never run on a switch · – not
 available
@@ -158,7 +174,7 @@ patched driver or extra packages ([`docs/switch.md`](docs/switch.md#which-featur
 **Have a switch? You don't need to write code.** Run dragoman in dry run, or `-probe` on OpenWrt, and send a
 [hardware report](https://github.com/wmcparla/dragoman/issues/new?template=hardware-report.md) with what worked and what
 didn't. That is how a starting point becomes a working switch. **Most wanted: an EdgeSwitch other than the
-ES-16-XG**, the only one that has run that backend, and somebody to try its changes other than VLANs.
+ES-16-XG**, the only one that has run that backend.
 
 **Can code, or work with an AI tool?**
 

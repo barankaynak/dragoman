@@ -22,6 +22,7 @@ import lifecycle
 import pin
 import portcfg
 import seed
+import uplink as uplinks
 
 log = logging.getLogger("dragoman.switch")
 
@@ -41,6 +42,8 @@ class PolledBackend(Backend, abc.ABC):
     def __init__(self, state_dir, mac, host, ports, uplink, apply, repin, repin_var):
         self.host, self.ports, self.apply_enabled = host, ports, apply
         self.uplink = uplink or None
+        self._guess = uplinks.Guess()
+        self.gateways, self.kinds = (), {}      # what a backend knows for it: the router's MACs, {UniFi port: uplink.kind()}
         self.limits = {"max_vlan_count": 1000}
         self.pins = pin.Pins(state_dir, repin=repin, repin_var=repin_var)
         self.record = os.path.join(state_dir, f"{self.label}-applied.json")
@@ -116,9 +119,10 @@ class PolledBackend(Backend, abc.ABC):
         if self._stale_since:
             log.info("%s: reads of %s work again after %d s", self.label, self.host, int(now - self._stale_since))
         self._stale_since, self.table_stale = 0, False
-        live = [r for r in self._rows if r["up"]]
         up = next((r for r in self._rows if r["port_idx"] == self.uplink), None) if self.uplink else \
-            max(live, key=lambda r: r["mac_table_count"], default=None)
+            self._guess.pick(self._rows, self.gateways, self.kinds)
+        if up and not up["up"] and up.get("lag_member"):        # an aggregation is the uplink as long as one of its links is up
+            up = next((r for r in self._rows if r["up"] and r.get("lag_idx") == up["lag_idx"]), up)
         if up:
             up["is_uplink"] = True
 
@@ -228,6 +232,19 @@ class PolledBackend(Backend, abc.ABC):
             log.info("translator: applied to %s, read back over a new connection", self.host)
         return result
 
+    def differs(self, want, seconds):
+        """What still differs from `want` after so many seconds, in words; empty once the switch reads back as it."""
+        end, left = time.monotonic() + seconds, "never read back"
+        while time.monotonic() < end:
+            try:
+                left = "; ".join(f"{w}: {t}" for w, t, _ in portcfg.diff(want, self.read_config()))
+                if not left:
+                    return ""
+            except ERRORS as exc:
+                left = str(exc)
+            time.sleep(2)
+        return left
+
     def _dry_run(self, want, live):
         log.info("translator: dry run, nothing sent to %s", self.host)
         no = [] if self.read_only else self.refused(want, live)
@@ -244,17 +261,19 @@ class PolledBackend(Backend, abc.ABC):
                      "NOT SENDING (read-only)" if self.read_only else "HOLDING", self.host)
             for w in words:
                 log.info("first push: %s", w)
-            if not self.seeder:
+            hard = {(i, t) for i, t, harmless in found if not harmless}
+            beyond = hard & {(i, p.odd) for i, p in live.ports.items()}      # what UniFi has no setting for
+            odd = sorted(i for i, _ in beyond)
+            if hard - beyond and not self.seeder:
                 log.info("first push: set these in the controller to match the switch, or set CONTROLLER_URL to have "
                          "the agent do it%s", "" if self.read_only else
                          ", or FIRST_PUSH=apply to let the controller's config through")
-            odd = sorted({i for i, t, harmless in found if not harmless and i in live.ports and t == live.ports[i].odd})
             if odd:
                 log.info("first push: UniFi has no setting for what ports %s do (%s), and CONTROLLER_URL does not help there: "
                          "change it on the switch%s", odd, "; ".join(dict.fromkeys(live.ports[i].odd for i in odd)),
                          "" if self.read_only else ", or let the controller's config replace it with FIRST_PUSH=apply")
         if self.seeder:
-            ports = {i: portcfg.seed_state(live.ports[i], self.features) for i, _, harmless in found
+            ports = {i: portcfg.seed_state(live.ports[i], self.offers) for i, _, harmless in found
                      if not harmless and i in live.ports}
             differs = any(w == "switch" and "priority" in t for w, t, _ in found)
             try:

@@ -80,7 +80,8 @@ class Writing(unittest.TestCase):
 
     def test_an_answer_that_fails_while_a_change_is_undone(self):
         for times in (1, 99):          # `show` fails once, or from then on
-            for show in ("show interfaces cos-queue 0/3", "show storm-control all", "show spanning-tree interface detailed 0/4", "show igmpsnooping"):
+            for show in ("show interfaces cos-queue 0/3", "show storm-control all", "show spanning-tree interface detailed 0/4", "show igmpsnooping",
+                         "show running-config interface 0/4"):
                 with self.subTest(times=times, show=show):
                     self.setUp()
                     b, left, real = self.ready(), [None], self.sw._do
@@ -186,6 +187,14 @@ class Writing(unittest.TestCase):
         self.sw.up = {6}
         self.refused(b, config({5: {"status": "disabled"}}), "has no link")
         self.refused(self.backend(EDGESWITCH_PROTECT="5-6", EDGESWITCH_UPLINK="6"), config({5: {"name": "x"}}), "EDGESWITCH_PROTECT")
+
+    def test_the_uplink_keeps_its_poe(self):
+        self.sw = EdgeSwitch(poe=range(1, 14))
+        self.addCleanup(self.sw.close)
+        on = {n: {"poe": "auto"} for n in range(1, 14)}
+        b = self.backend(EDGESWITCH_POE="1")
+        self.assertTrue(b.apply(config(on, NETS[:1])))
+        self.refused(b, config({**on, 13: {"poe": "shutdown"}}, NETS[:1]), "is the uplink and its PoE would be switched off")
 
     def test_the_uplink_keeps_the_management_vlan(self):
         b = self.ready()
@@ -511,7 +520,33 @@ class More(Writing):
         self.assertEqual(ports[4]["storm"], {})
         self.sw.strike = {"switchport protected 0": "refuse"}
         self.assertIs(b.apply(config({4: {"isolation": "enabled", **storm}}, NETS[:1])), False)
-        self.assertEqual((ports[4]["storm"], ports[4]["protected"]), ({}, False))
+        self.assertEqual((ports[4]["storm"], ports[4]["threshold"], ports[4]["protected"]), ({}, {}, False))
+
+    def test_what_the_switch_takes_but_does_not_show_is_taken_back(self):
+        """As 0.20.0 on a real ES-16-XG (issue #83): it saw neither setting, called the change undone and left both."""
+        b, p = self.ready(), self.sw.run["ports"][4]
+        self.sw.strike = {"show running-config interface 0/4": lambda: "", "storm-control broadcast": "ignore"}
+        asked = {"isolation": "enabled", "stormctrl.status": "enabled", "stormctrl.type": "level", "stormctrl.bcast": "34"}
+        self.assertIs(b.apply(config({4: asked}, NETS[:1])), False)
+        self.assertIn("switchport protected 0", self.sw.typed)
+        self.assertEqual((p["protected"], p["storm"], p["threshold"]), (False, {}, {}))
+        self.assertNotIn("goal", b._note)
+
+    def test_isolation_is_not_offered_when_the_switch_cannot_show_it(self):
+        self.sw.strike = {"show running-config interface 0/4": "refuse"}
+        b = self.backend()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertIn("'show running-config interface 0/4' is not understood", "\n".join(logs.output))
+        self.assertNotIn("isolation", b.features)
+        self.assertTrue(b.apply(config({4: {"isolation": "enabled"}, 7: {"status": "disabled"}}, NETS[:1])))
+        self.assertEqual((self.sw.run["ports"][4]["protected"], self.sw.run["ports"][7]["on"]), (False, False))
+
+    def test_isolation_left_on_by_hand_is_seen_and_taken_off(self):
+        b, p = self.ready(), self.sw.run["ports"][4]
+        p["protected"] = True
+        self.assertTrue(b.apply(config({7: {"status": "disabled"}}, NETS[:1])))
+        self.assertFalse(p["protected"])
 
     def test_isolation_of_an_aggregation(self):
         b = self.ready()
@@ -523,13 +558,15 @@ class More(Writing):
     def test_a_forced_speed(self):
         def forced(speed, duplex="enabled"):
             return {"autoneg": "disabled", "speed": str(speed), "duplex": duplex}
+        self.sw.slow = True
+        self.sw.strike = {"show version": lambda: "\nMachine Model.................................. ES-24-250W\n"}
         b, ports = self.ready(), self.sw.run["ports"]
         with self.assertLogs("dragoman", "INFO") as logs:
             self.assertTrue(b.apply(config({4: forced(10000), 13: forced(10000), 14: forced(100, "disabled"), 5: forced(2500)}, NETS[:1])))
         said = "\n".join(logs.output)
         self.assertEqual([ports[n]["speed"] for n in (4, 5, 13, 14)], ["10G Full", "", "", "100 Half"])
         for words in ("port 4: WARNING: held to 10000 Mbit/s full duplex", "port 13: speed 10000 Mbit/s full duplex is NOT set, as this is the uplink",
-                      "port 5: speed 2500 Mbit/s full duplex is not one the switch has"):
+                      "port 5: speed 2500 Mbit/s full duplex is not one this port has"):
             self.assertIn(words, said)
         typed = len(self.sw.typed)
         self.assertTrue(b.apply(config({4: forced(10000), 13: forced(10000), 14: forced(100, "disabled"), 5: forced(2500)}, NETS[:1])))
@@ -537,6 +574,29 @@ class More(Writing):
         ports[13]["speed"] = "10G Full"                     # set on the switch: it stays when UniFi says automatic
         self.assertTrue(b.apply(config({14: forced(100, "disabled")}, NETS[:1])))
         self.assertEqual([ports[n]["speed"] for n in (4, 13, 14)], ["", "10G Full", "100 Half"])
+
+    def test_a_speed_the_model_does_not_have_is_never_sent(self):
+        """An ES-16-XG stops answering at `speed 10 half-duplex` (issue #83)."""
+        b, ports = self.ready(), self.sw.run["ports"]
+        for speed, duplex in ((10, "disabled"), (10, "enabled"), (100, "disabled"), (100, "enabled"), (1000, "disabled")):
+            with self.assertLogs("dragoman", "INFO") as logs:
+                asked = {"autoneg": "disabled", "speed": str(speed), "duplex": duplex}
+                self.assertTrue(b.apply(config({16: {**asked, "name": f"at {speed} {duplex}"}}, NETS[:1])))
+            self.assertIn("is not one this port has; left as it is", "\n".join(logs.output))
+            self.assertEqual((ports[16]["speed"], ports[16]["name"]), ("", f"at {speed} {duplex}"))
+        self.assertFalse([c for c in self.sw.typed if c.startswith("speed")])
+
+    def test_2500_in_a_cage_of_an_es_16_xg_only(self):
+        b, ports = self.ready(), self.sw.run["ports"]
+        asked = {"autoneg": "disabled", "speed": "2500", "duplex": "enabled"}
+        for _ in range(2):           # the second time it reads back as set
+            with self.assertLogs("dragoman", "INFO") as logs:
+                self.assertTrue(b.apply(config({5: asked, 16: asked}, NETS[:1])))
+            self.assertIn("port 16: speed 2500 Mbit/s full duplex is not one this port has", "\n".join(logs.output))
+            self.assertEqual((ports[5]["speed"], ports[16]["speed"]), ("2.5G Full", ""))
+        self.assertEqual([c for c in self.sw.typed if c.startswith("speed")], ["speed 2.5G full-duplex"])
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertEqual(ports[5]["speed"], "")
 
     def test_the_speed_of_every_port_beside_the_uplink_is_left_alone(self):
         ports = self.sw.run["ports"]
@@ -713,6 +773,17 @@ class More(Writing):
 
 
 class Planning(unittest.TestCase):
+    def test_isolation_in_the_running_config_of_a_real_switch(self):
+        text = "\n!Current Configuration:\n!\ninterface  0/4\nspeed 10G full-duplex\n{}exit\n"        # 1.12.2, issue #83
+        self.assertTrue(edgeswitch.isolated(text.format("switchport protected 0\n")))
+        self.assertFalse(edgeswitch.isolated(text.format("description 'switchport protected 0'\n")))
+        self.assertFalse(edgeswitch.isolated(""))
+
+    def test_both_spellings_of_the_spanning_tree_switch(self):
+        for words in ("Spanning Tree Adminmode...........", "Spanning Tree Admin Mode.........."):    # the reference's, 1.12.2's
+            for said, on in (("Enabled", True), ("Disabled", False)):
+                self.assertIs(edgeswitch.bridge(f"{words} {said}\n", "").enabled, on)
+
     A = plan.State(plain=frozenset({1}))
 
     def test_a_port_that_takes_untagged_frames_only_is_opened_for_tagged_ones(self):
