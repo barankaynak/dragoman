@@ -1,8 +1,8 @@
 # MikroTik full SwOS backend
 
 > **A starting point.** It has read one CRS328-24P-4S+ on SwOS 2.20 right, all 28 ports,
-> and a UniFi Cloud Gateway Fiber has adopted it. **Changing it has only been tried by hand on one empty
-> port of that switch**, never from the controller.
+> and a UniFi Cloud Gateway Fiber has adopted it. **Changing it has only been tried on four ports of
+> that switch.**
 
 `DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx) in the controller, over the API its own web page
 uses. **It does not change the switch** unless `SWOS_APPLY=1` is set: it sends GET requests only, and refuses anything else before
@@ -80,7 +80,10 @@ in `SWOS_PROTECT` until you trust it.
   pages that were sent are put back as they were read.
 - A port whose default VLAN is 1 without being a member of it is what the controller calls "Default" there, and is left so: VLAN 1 is
   not added.
-- A port switched off in the controller keeps its VLANs on the switch.
+- A port switched off in the controller keeps its VLANs on the switch. UniFi forgets them: switched on again, the port asks for every
+  VLAN, and the agent gives it them, as UniFi asks. Choose the port's VLANs again when you switch it on.
+- "VLAN Receive" follows the port's VLANs when they change: "only untagged" with one untagged VLAN and no tagged ones, "any" with
+  both, "only tagged" without an untagged VLAN. As long as a port's VLANs stay, its setting does too.
 - After a write the switch saves its settings anew. On the real switch, writes to `rstp.b`, `poe.b`, `vlan.b` and `fwd.b` also changed the
   fixed speed (`spdc`) stored for the copper ports, to the value `link.b` had shown all along, and added three fields to `sys.b` in
   `backup.swb`. The speed is used only once negotiation is turned off.
@@ -105,5 +108,5 @@ only while every setting on it looks as expected. Pages other than `vlan.b`, `fw
 On a CRS328-24P-4S+ with SwOS 2.20: links, speeds, counters, MAC addresses, PoE and the VLANs of all ports read as in the switch's
 own settings pages, and power equals voltage times current. Adopted over inform as a USW Pro HD 24 PoE. Each of the five pages
 has been written there with the agent's own requests (spanning tree, PoE, an access VLAN, name and off for one empty port) and put
-back; no other port lost its link. Not proven: a change that comes from the controller, traffic on a changed port, a PoE power cycle,
-link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.
+back; no other port lost its link. From the controller, a name, an access VLAN
+and a PoE power cycle have run on three ports, two of them in use. Not proven: traffic in the new VLAN, link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.

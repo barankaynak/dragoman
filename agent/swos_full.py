@@ -329,7 +329,8 @@ class SwosFullBackend(PolledBackend):
                 p = p._replace(name=p.name[:plan.NAME_MAX].rstrip())
             if p.name == swos.default_name(i - 1, len(want.ports), self._raw.sfp):
                 p = p._replace(name=None)
-            if p.native == 1 and have.native is None and self._raw.fwd["dvid"][i - 1] == 1:
+            default, receive = (self._raw.fwd[k][i - 1] for k in ("dvid", "vlni"))
+            if p.native == 1 == default and have.native is None and receive != ONLY_TAGGED:
                 bare.append(i)
                 p = p._replace(native=None)
             if not p.enabled:        # the controller's "disabled" also takes the port out of every VLAN

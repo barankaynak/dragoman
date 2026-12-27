@@ -129,7 +129,9 @@ def _pages(want, live, raw):
             fwd["dvid"][i] = p.native or 1
         elif p.native is None and fwd["dvid"][i] in p.tagged:
             fwd["dvid"][i] = 1            # its default VLAN would leave the port untagged
-        if p.tagged and fwd["vlni"][i] == ONLY_UNTAGGED:
+        if p.native and not p.tagged:     # an access port ("Block All"): what comes in with a tag is dropped
+            fwd["vlni"][i] = ONLY_UNTAGGED
+        elif fwd["vlni"][i] == ONLY_UNTAGGED:
             fwd["vlni"][i] = ANY
         fwd["vlan"][i] = STRICT
         fwd["fvid"] &= ~(1 << i)

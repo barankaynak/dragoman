@@ -135,7 +135,7 @@ class Writing(Case):
         self.start()
         self.assertIs(self.apply(p3={"native": 30}), True)
         self.assertEqual(self.sent(), ["vlan.b", "fwd.b", "vlan.b"])
-        self.assertEqual(self.differs("fwd.b"), {"dvid": [3]})
+        self.assertEqual(self.differs("fwd.b"), {"dvid": [3], "vlni": [3]})
         old = {v["vid"]: v["mbr"] for v in self.before["vlan.b"]}
         self.assertEqual(self.members(), {20: old[20] & ~4, 30: old[30] | 4, 500: 0})
         # names and the other settings of the VLANs stay, the empty one too
@@ -160,7 +160,7 @@ class Writing(Case):
                 (8, None, {"native": None, "tagged": {20, 30}}, 1, 1),     # an access port becomes a trunk without one
                 (1, None, {"native": 1, "tagged": {20}}, 0, 1),            # one VLAN less, the default VLAN as it was
                 (1, None, {"native": 20, "tagged": {30}}, 0, 20),
-                (6, None, {"native": 30, "tagged": set()}, 0, 30),         # not strict before
+                (6, None, {"native": 30, "tagged": set()}, 2, 30),         # not strict before
                 (9, None, {"native": 30, "tagged": {20}}, 0, 30)):         # Force VLAN ID before
             with self.subTest(port=port, change=change):
                 self.start()
@@ -196,6 +196,41 @@ class Writing(Case):
         self.start()
         self.assertIs(self.apply(p3={"enabled": False, "native": None, "tagged": set()}), True)
         self.assertEqual(self.sent(), ["link.b"])
+
+    EVERY = {"native": 1, "tagged": {20, 30, 40}}
+    OFF = {"enabled": False, "native": None, "tagged": set()}
+
+    def vlans(self, port):
+        f, i = self.switch.pages["fwd.b"], port - 1
+        return {v for v, m in self.members().items() if m >> i & 1}, f["dvid"][i], f["vlni"][i], self.switch.pages["link.b"]["en"] >> i & 1
+
+    def test_a_port_switched_off_and_on(self):
+        """Off, it keeps its VLANs on the switch. On again, it gets what UniFi asks for: every VLAN, unless one was chosen."""
+        for port in (1, 2, 3, 8):       # a trunk, "only untagged", access ports
+            with self.subTest(port):
+                self.start()
+                p, before = f"p{port}", self.vlans(port)
+                self.assertIs(self.apply(**{p: self.OFF}), True)
+                self.assertEqual((self.vlans(port), self.sent()), ((*before[:3], 0), ["link.b"]))
+                self.assertIs(self.apply(**{p: self.EVERY}), True)
+                self.assertGreaterEqual(self.vlans(port)[0], {20, 30, 40})
+                self.assertEqual(self.vlans(port)[3], 1)
+        self.start()
+        self.apply(p3=self.OFF)
+        self.assertIs(self.apply(p3={"native": 30}), True)
+        self.assertEqual(self.vlans(3)[:2], ({30}, 30))
+
+    def test_vlan_receive_follows_the_vlans(self):
+        """0 any, 1 only tagged, 2 only untagged."""
+        self.start()
+        self.assertIs(self.apply(p3={"name": "Desk 3"}), True)      # its VLANs stay, and "any" on an access port with them
+        self.assertEqual(self.vlans(3)[2], 0)
+        for port in (2, 3):
+            for change, receive in (({"native": 30}, 2), ({"native": 30, "tagged": {20}}, 0), ({"native": 30, "tagged": set()}, 2),
+                                    ({"native": None, "tagged": {20, 30}}, 1), (self.EVERY, 0), ({"native": 20, "tagged": set()}, 2)):
+                with self.subTest(port=port, change=change):
+                    self.assertIs(self.apply(**{f"p{port}": change}), True)
+                    self.assertEqual(self.vlans(port)[2], receive)
 
     def test_a_poe_port_forced_on_is_left_alone(self):
         self.start()
