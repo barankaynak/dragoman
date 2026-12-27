@@ -88,6 +88,10 @@ in `SWOS_PROTECT` until you trust it.
   pages that were sent are put back as they were read.
 - A port whose default VLAN is 1 without being a member of it is what the controller calls "Default" there, and is left so: VLAN 1 is
   not added.
+- **VLAN 1 for another port.** Moving a port to VLAN 1 ("Default") adds the row for it if the switch has none. Switching a port off and
+  on in UniFi asks for that too. While the uplink or a port in `SWOS_PROTECT` has VLAN 1 as its default without being a member of it,
+  such a config is refused whole, as the new row may cut that port's untagged frames off. Choose another untagged VLAN for the port, or
+  first add VLAN 1 on the switch's VLAN page with the uplink and those ports in it. A row that is already there is not checked.
 - A port switched off in the controller keeps its VLANs on the switch. UniFi forgets them: switched on again, the port asks for every
   VLAN, and the agent gives it them, as UniFi asks. Choose the port's VLANs again when you switch it on.
 - "VLAN Receive" follows the port's VLANs when they change: "only untagged" with one untagged VLAN and no tagged ones, "any" with
@@ -97,6 +101,8 @@ in `SWOS_PROTECT` until you trust it.
   `backup.swb`. The speed is used only once negotiation is turned off.
 - Not written: a PoE port that is forced on, ports in a link aggregation, the bridge priority, speeds, a tagged VLAN 1 on a port
   without an untagged VLAN.
+- If a port in a link aggregation allows all networks, a new network in UniFi changes that port too, so the whole config is refused, and
+  every later one with it, until the port is set to the VLANs it has on the switch or is taken out of the aggregation there.
 
 A page is posted with exactly the fields and the order the switch's own web page uses; they are taken from the page that SwOS 2.20
 serves on a CRS328-24P-4S+. That page is made for each model, so the agent writes to a CRS328-24P-4S+ or CSS328-24P-4S+ only, and
@@ -107,7 +113,8 @@ only while every setting on it looks as expected. Pages other than `vlan.b`, `fw
 - VLAN mode "strict" is 3, not 2 (0 disabled, 1 optional, 2 enabled).
 - A port in strict mode whose default VLAN is not in the VLAN table is read as having no untagged VLAN, as on SwOS Lite. Whether
   full SwOS really drops its untagged frames is not proven: the switch this was made with has such ports with VLAN 1, and
-  lists MAC addresses in VLAN 1 on two of them.
+  lists MAC addresses in VLAN 1 on three of them, the uplink included. It still does since a port that was switched off and on
+  added a VLAN 1 row with only itself in it. That shows frames coming in, not that they are forwarded or answered.
 - A VLAN has a name (`nm`), isolation (`piso`), learning (`lrn`) and mirroring (`mrr`) besides its members.
 - Port names of 16 characters exist.
 

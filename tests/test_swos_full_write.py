@@ -38,6 +38,11 @@ def pages():
     return out
 
 
+def in_vlan_1(*ports):
+    """The switch with a row for VLAN 1 that has these ports in it."""
+    return lambda pages: pages["vlan.b"].insert(0, {"vid": 1, "mbr": mask(*ports), **plan.NEW_VLAN})
+
+
 class Handler(test_swos_full.Handler):
     def do_POST(self):
         if not self.headers.get("Authorization"):
@@ -210,21 +215,21 @@ class Writing(Case):
         """Off, it keeps its VLANs on the switch. On again, it gets what UniFi asks for: every VLAN, unless one was chosen."""
         for port in (1, 2, 3, 8):       # a trunk, "only untagged", access ports
             with self.subTest(port):
-                self.start()
+                self.start(change=in_vlan_1(UPLINK))
                 p, before = f"p{port}", self.vlans(port)
                 self.assertIs(self.apply(**{p: self.OFF}), True)
                 self.assertEqual((self.vlans(port), self.sent()), ((*before[:3], 0), ["link.b"]))
                 self.assertIs(self.apply(**{p: self.EVERY}), True)
                 self.assertGreaterEqual(self.vlans(port)[0], {20, 30, 40})
                 self.assertEqual(self.vlans(port)[3], 1)
-        self.start()
+        self.start(change=in_vlan_1(UPLINK))
         self.apply(p3=self.OFF)
         self.assertIs(self.apply(p3={"native": 30}), True)
         self.assertEqual(self.vlans(3)[:2], ({30}, 30))
 
     def test_vlan_receive_follows_the_vlans(self):
         """0 any, 1 only tagged, 2 only untagged."""
-        self.start()
+        self.start(change=in_vlan_1(UPLINK))
         self.assertIs(self.apply(p3={"name": "Desk 3"}), True)      # its VLANs stay, and "any" on an access port with them
         self.assertEqual(self.vlans(3)[2], 0)
         for port in (2, 3):
@@ -250,7 +255,7 @@ class Writing(Case):
         rnd = random.Random(328)
         for turn in range(25):
             with self.subTest(turn):
-                self.start()
+                self.start(change=in_vlan_1(UPLINK))
                 changes = {}
                 for i in rnd.sample([p for p in range(1, 29) if p not in (UPLINK, 4)], rnd.randint(1, 5)):
                     native = rnd.choice([None, 20, 30, 40])
@@ -304,6 +309,40 @@ class Refusing(Case):
         self.start(protect="29")
         self.assertIsNone(self.apply(p1={"native": 20}))
         self.assertEqual(self.sent(), [])
+
+    def test_vlan_1_is_not_added_without_a_closed_port_that_has_it_as_default(self):
+        every = {"native": 1, "tagged": {20, 30, 40}}      # what UniFi asks for when a port is switched on again
+        for change in ({"native": 1}, every):
+            with self.subTest(change):
+                self.start()
+                self.assertIs(self.apply(p3=change), False)
+                self.assertIn("VLAN 1 would be added to the switch's table without ports [27]", self.said)
+                self.assertEqual(self.sent(), [])
+                self.assertIs(self.apply(p3={"native": 30}), True)     # another VLAN is no danger
+        self.start(protect="1,2,25", change=lambda s: s["fwd.b"]["dvid"].__setitem__(UPLINK - 1, 20))
+        self.assertIs(self.apply(p3={"native": 1}), False)
+        self.assertIn("without ports [1, 25]", self.said)
+        self.assertEqual(self.sent(), [])
+
+    def test_vlan_1_is_used_when_no_closed_port_is_left_out(self):
+        self.start(change=in_vlan_1(UPLINK))
+        self.assertIs(self.apply(p3={"native": 1}), True)
+        self.assertEqual(self.members()[1], mask(3, UPLINK))
+        self.start(change=lambda s: s["fwd.b"]["dvid"].__setitem__(UPLINK - 1, 20))     # nobody closed has VLAN 1
+        self.assertIs(self.apply(p3={"native": 1}), True)
+        self.assertEqual(self.members()[1], mask(3))
+
+    def test_a_name_cannot_set_the_poe_of_another_port(self):
+        """UniFi lets characters into a name that splitlines() ends a line at."""
+        for sep in "\u2028\u2029\x85\x0b\x0c\x1c":
+            with self.subTest(repr(sep)):
+                self.start()
+                self.apply(p3={"name": f"a{sep}switch.port.1.poe=shutdown"})
+                self.assertEqual(self.switch.pages["poe.b"], self.before["poe.b"])
+                self.start(apply="0")
+                self.b.read_state()
+                self.apply(p3={"name": f"a{sep}switch.port.1.poe=shutdown"})
+                self.assertNotIn("PoE: not sent", self.said)
 
     def test_a_switch_it_does_not_know(self):
         def put(page, **fields):

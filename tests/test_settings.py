@@ -78,7 +78,7 @@ class OtherBackends(unittest.TestCase):
 
 
 class Withholding(unittest.TestCase):
-    CLASSES = {"routeros": "RouterOSBackend", "swos": "SwosBackend", "tplink": "TplinkBackend", "horaco": "HoracoBackend",
+    CLASSES = {"routeros": "RouterOSBackend", "swos": "SwosBackend", "swos_full": "SwosFullBackend", "tplink": "TplinkBackend", "horaco": "HoracoBackend",
                "rtlplayground": "RtlPlaygroundBackend", "junos": "JunosBackend", "fastiron": "FastIronBackend",
                "edgeswitch": "EdgeSwitchBackend", "sg350": "SG350Backend", "snmp": "SnmpBackend", "gs348t": "GS348TBackend",
                "catalyst": "CatalystBackend"}

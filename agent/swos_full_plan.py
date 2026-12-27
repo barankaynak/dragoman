@@ -83,6 +83,17 @@ def _only_own_vlans(idx, want, live, raw, fwd, own, gone):
     return same and not (p.tagged - have.tagged) & theirs and have.tagged - p.tagged <= gone
 
 
+def _cut_by_vlan_1(want, live, raw, closed):
+    """Why VLAN 1 must not be added to the table: a port in `closed` has it as its default VLAN without being a member. Whether
+    its untagged frames still get through next to a row that leaves it out is not known (docs/swos_full.md)."""
+    if 1 not in added(want, live, raw):
+        return []
+    members = _members(want, live, raw)[1]
+    ports = [i for i in sorted(closed) if i <= raw.count and raw.fwd["dvid"][i - 1] == 1 and not bit(members, i - 1)]
+    return [f"VLAN 1 would be added to the switch's table without ports {ports} (SWOS_UPLINK, SWOS_PROTECT), whose default VLAN it is: "
+            "that may cut them off. Choose another untagged VLAN, or add VLAN 1 with these ports on the switch first"] if ports else []
+
+
 def refusals(want, live, raw, uplink, protect=frozenset(), own=frozenset(), gone=frozenset()):
     """Why `want` must not be sent, in words; empty when it may be. Nothing on SwOS undoes a change that cuts the agent
     off, so the uplink is not the controller's to change, but for the VLANs the agent itself adds (_only_own_vlans)."""
@@ -97,6 +108,7 @@ def refusals(want, live, raw, uplink, protect=frozenset(), own=frozenset(), gone
     kept = {i for i in frozenset(protect) | {uplink} - {0, None} if not _only_own_vlans(i, want, live, raw, fwd, own, gone)}
     out += portcfg.protected(want, live, kept & {uplink}, "SWOS_UPLINK")
     out += portcfg.protected(want, live, kept - {uplink}, "SWOS_PROTECT")
+    out += _cut_by_vlan_1(want, live, raw, (frozenset(protect) | {uplink}) - {0, None})
     for idx in sorted(changed(want, live)):
         if raw.lacp["grp"][idx - 1] or raw.lacp["mode"][idx - 1] == STATIC:
             out.append(f"port {idx} is in a link aggregation: take it out on the switch first")

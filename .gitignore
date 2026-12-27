@@ -5,7 +5,6 @@ switch/dragoman-switch
 switch/dist/
 
 # Settings, state and dumps of a real switch
-swos_dokum*.txt
 *.swb
 *.har
 /secrets/

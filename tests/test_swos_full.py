@@ -324,7 +324,7 @@ class SwosFullTest(unittest.TestCase):
                     self.assertIs(b.apply(want), True)
                 self.assertIn("NOT SENDING (read-only)", "\n".join(logs.output))
                 self.assertEqual({m for m, _ in self.switch.requests}, {"GET"})
-        self.assertEqual(swos_full.SwosFullBackend.features, {"device-ssh"})
+        self.assertEqual(swos_full.SwosFullBackend.features, {"device-ssh", "stp", "vlan-access", "vlan-tagging"})
 
     def test_settings(self):
         env = {"DEVICE_BACKEND": "swos_full", "DEVICE_MAC": "02:00:00:00:00:01", "SWOS_HOST": "192.0.2.1",

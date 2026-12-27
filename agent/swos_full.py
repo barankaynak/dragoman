@@ -227,7 +227,7 @@ def poe(page):
 class SwosFullBackend(PolledBackend):
     label, docs = "swos_full", "docs/swos_full.md"
     read_only, read_every = True, READ_EVERY
-    features = frozenset({"device-ssh"})
+    features = frozenset({"device-ssh", "stp", "vlan-access", "vlan-tagging"})
 
     def __init__(self, state_dir, mac=None):
         apply = os.environ.get("SWOS_APPLY", "0") == "1"
@@ -238,10 +238,9 @@ class SwosFullBackend(PolledBackend):
         self.api = (WriteApi if apply else ReadOnlyApi)(self.host, int(os.environ.get("SWOS_PORT", "80")), os.environ["SWOS_USER"],
                                os.environ["SWOS_PW"])
         self.budget = int(os.environ.get("SWOS_POE_BUDGET", "0") or 0)
-        if os.environ.get("SWOS_SHOW_VLANS") == "1":   # the controller refuses a port's VLANs for a switch without
-            self.features = self.features | {"vlan-access", "vlan-tagging"}
-        if apply:
-            self.features = self.features | {"vlan-access", "vlan-tagging", "stp"}
+        if not apply:   # the controller refuses a port's VLANs for a switch that does not claim them
+            show = os.environ.get("SWOS_SHOW_VLANS") == "1"
+            self.features = self.features - {"stp"} if show else frozenset({"device-ssh"})
         self._raw = self._live = None
         self._own_file = os.path.join(state_dir, "swos_full-vlans.json")
         self._own, self._gone, self._sweep_t = self._read_own(), frozenset(), 0
@@ -350,7 +349,7 @@ class SwosFullBackend(PolledBackend):
         """{port: on} for the PoE ports the controller names: poe_modes() takes silence for "auto"."""
         if self._raw.poe is None:
             return {}
-        kv = dict(line.split("=", 1) for line in self._cfg.splitlines() if "=" in line)
+        kv = dict(line.split("=", 1) for line in self._cfg.split("\n") if "=" in line)
         out = {}
         for i, mode in backend.poe_modes(kv, [i for i, p in self._live.ports.items()
                                               if p.poe is not None and f"switch.port.{i}.poe" in kv]).items():
@@ -504,7 +503,7 @@ class SwosFullBackend(PolledBackend):
         result = super().apply(system_cfg)
         if self.apply_enabled:
             return result
-        kv = dict(line.split("=", 1) for line in system_cfg.splitlines() if "=" in line)
+        kv = dict(line.split("=", 1) for line in system_cfg.split("\n") if "=" in line)
         # Only ports the controller names: backend.poe_modes() takes silence for "auto".
         asked = backend.poe_modes(kv, [p for p in self._poe if f"switch.port.{p}.poe" in kv])
         differs = [f"port {p} {self._poe[p]['poe_mode']}, wanted {mode}" for p, mode in sorted(asked.items())
