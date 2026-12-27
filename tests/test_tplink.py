@@ -228,6 +228,27 @@ class TplinkTest(unittest.TestCase):
         self.assertIs(self.apply(same()), True)
         self.assertEqual(self.switch.run["state"], [1] * 8)
 
+    # What UniFi sends for a port that is switched off, and then for the same port switched on again.
+    OFF = {"status": "disabled", "pvid": "", "@1": "exclude", "@2": "exclude", "@3": "exclude"}
+    EVERY = {}
+
+    def vlans(self, port):
+        r, i = self.switch.run, port - 1
+        return [{v for v, m in r["vlans"].items() if m[k] >> i & 1} for k in (1, 2)], r["pvids"][i], r["state"][i]
+
+    def test_a_port_switched_off_and_on(self):
+        """Off, it keeps its VLANs on the switch. On again, it gets what UniFi asks for: every VLAN, unless one was chosen."""
+        self.start()
+        before = self.vlans(4)
+        self.assertIs(self.apply({**same(), 4: self.OFF}), True)
+        self.assertEqual(self.vlans(4), (*before[:2], 0))
+        self.assertEqual([p for p, _ in self.switch.changes], ["port_setting.cgi"])
+        self.assertIs(self.apply({**same(), 4: self.EVERY}), True)
+        self.assertEqual(self.vlans(4), ([{1}, {120, 140}], 1, 1))
+        self.assertIs(self.apply({**same(), 4: self.OFF}), True)
+        self.assertIs(self.apply(same()), True)
+        self.assertEqual(self.vlans(4), before)
+
     # --- safety
     def test_the_uplink_is_never_cut(self):
         for port in (access(3), {"status": "disabled"}, {"@1": "exclude"}):

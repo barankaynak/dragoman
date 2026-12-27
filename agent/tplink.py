@@ -302,8 +302,13 @@ class TplinkBackend(PolledBackend):
                 notes.append(f"ports {ports}: {words}")
         odd("the switch has no port names; the name is in UniFi only", lambda p: p.name)
         odd("the switch has no BPDU guard", lambda p: p.guard)
-        return want._replace(priority=None, ports={i: p._replace(name=None, edge="auto", guard=False, stp=True)
-                                                   for i, p in want.ports.items()})
+        live = config(self._raw)
+        ports = {}
+        for i, p in want.ports.items():
+            if not p.enabled:   # the controller's "disabled" also takes the port out of every VLAN
+                p = p._replace(native=live.ports[i].native, tagged=live.ports[i].tagged)
+            ports[i] = p._replace(name=None, edge="auto", guard=False, stp=True)
+        return want._replace(priority=None, ports=ports)
 
     # --- write --------------------------------------------------------------------------------------------------
     def _reconcile(self, drift=False):

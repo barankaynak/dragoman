@@ -48,6 +48,9 @@ would be refused, and why.
 | tagged VLANs | tagged membership in the 802.1Q VLANs, which are made as `VLAN<id>` and deleted when no port is left in them |
 | port disabled | Status on the Port Setting page |
 
+A port switched off in the controller keeps its VLANs on the switch. UniFi forgets them: switched on again, the port asks for every
+VLAN, and the agent gives it them, as UniFi asks. Choose the port's VLANs again when you switch it on.
+
 At most 32 VLANs. Speed, flow control, IGMP snooping, QoS, mirroring and loop prevention stay as they are. Port names
 exist in UniFi only. Not translated: link aggregation (the agent sends nothing while a port is in one), a port without an
 untagged VLAN, PoE, forced speeds, Restart, Reset Stats. The switch has no spanning tree.
