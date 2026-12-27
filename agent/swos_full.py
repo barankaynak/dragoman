@@ -7,12 +7,13 @@
   write    nothing without SWOS_APPLY=1: ReadOnlyApi refuses every request that is not a GET, before it opens a
            connection. With it, the pages swos_full_plan.py names, and nothing else
   safety   SwOS has no transaction and nothing that undoes a change by itself. So the uplink and the ports in SWOS_PROTECT
-           are never changed, and what was written is read back: when it differs, the agent writes the old settings back
+           are never changed but for VLANs the agent itself adds, and what was written is read back: when it differs, the agent writes the old settings back
 
 Full SwOS has the wire format and login of SwOS Lite (swos.py) with other names for its settings, another code for the
 "strict" VLAN mode, and the VLAN of each MAC address.
 """
 
+import json
 import logging
 import math
 import os
@@ -242,6 +243,8 @@ class SwosFullBackend(PolledBackend):
         if apply:
             self.features = self.features | {"vlan-access", "vlan-tagging", "stp"}
         self._raw = self._live = None
+        self._own_file = os.path.join(state_dir, "swos_full-vlans.json")
+        self._own, self._gone, self._sweep_t = self._read_own(), frozenset(), 0
         self._stats, self._poe, self._poe_said, self._sfp_said = None, {}, None, False
 
     # --- read ---------------------------------------------------------------------------------------------------
@@ -306,7 +309,7 @@ class SwosFullBackend(PolledBackend):
         except (AttributeError, KeyError, TypeError) as exc:
             raise ValueError(f"an answer this backend does not know ({type(exc).__name__}: {exc})") from None
         self._found(len(found.ports))
-        self._raw, self._live = plan.Raw(*pages), found
+        self._raw, self._live = plan.Raw(*pages)._replace(closed=self.protect | {self.uplink} - {None}), found
         if self.apply_enabled:   # fit() says it instead: the agent leaves such a port alone until its VLANs change
             found = found._replace(ports={i: p._replace(odd="") for i, p in found.ports.items()})
         return found
@@ -320,6 +323,9 @@ class SwosFullBackend(PolledBackend):
                 notes.append("spanning tree is off in UniFi; left as it is on the switch")
             if want.priority not in (None, 32768):
                 notes.append(f"bridge priority {want.priority} is not translated; set it on the switch")
+            self._keep_own(self._own & {v["vid"] for v in self._raw.vlan})   # a row somebody took out is not the agent's any more
+        # A config without any VLAN says nothing about which ones the controller has.
+        self._gone = self._own - want.vlans if re.search(r"(?m)^switch\.vlan\.\d+\.id=", self._cfg) else frozenset()
         bare, asked, ports = [], self._asked_poe(notes), {}
         for i, p in want.ports.items():
             have = self._live.ports[i]
@@ -334,7 +340,7 @@ class SwosFullBackend(PolledBackend):
                 bare.append(i)
                 p = p._replace(native=None)
             if not p.enabled:        # the controller's "disabled" also takes the port out of every VLAN
-                p = p._replace(native=have.native, tagged=have.tagged)
+                p = p._replace(native=have.native, tagged=have.tagged - self._gone)
             ports[i] = p
         if bare:
             notes.append(f"ports {bare}: VLAN 1 is their default VLAN on the switch too, without being members of it; left so")
@@ -409,7 +415,56 @@ class SwosFullBackend(PolledBackend):
         return self.first.refusal(login, url, "SWOS_APPLY") if self.apply_enabled else None
 
     def refused(self, want, live):
-        return plan.refusals(want, live, self._raw, self.uplink, self.protect)
+        return plan.refusals(want, live, self._raw, self.uplink, self.protect, self._own, self._gone)
+
+    # The VLANs whose row in the switch's table the agent added: only those are ever taken out again.
+    def _read_own(self):
+        try:
+            with open(self._own_file) as fh:
+                return frozenset(int(v) for v in json.load(fh)["vlans"])
+        except FileNotFoundError:
+            return frozenset()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.info("WARNING: %s cannot be read (%s): the VLANs the agent added stay on the switch", self._own_file, exc)
+            return frozenset()
+
+    def _keep_own(self, vlans):
+        if vlans == self._own:
+            return
+        self._own = frozenset(vlans)
+        try:
+            with open(self._own_file + ".tmp", "w") as fh:
+                json.dump({"vlans": sorted(self._own)}, fh)
+            os.replace(self._own_file + ".tmp", self._own_file)
+        except OSError as exc:
+            log.info("WARNING: %s cannot be written (%s): after a restart the agent does not know the VLANs it added",
+                     self._own_file, exc)
+
+    def _sweep(self):
+        """Take out the VLANs the agent added, once the controller no longer has them and no port uses them."""
+        raw = self._raw
+        vids = plan.unused(raw, self._gone)
+        if not vids or plan.unknown(raw) or time.time() - self._sweep_t < polled.REPAIR_EVERY:
+            return
+        rows, names = plan.without(vids, raw), ", ".join(map(str, sorted(vids)))
+        try:
+            log.info("translator: VLAN %s is gone from the controller; taking it out of the table of %s", names, self.host)
+            log.info("  vlan.b %s", swos.encode(rows))
+            self.api.post("vlan.b", rows)
+            self.read_config()
+            if plan.before("vlan.b", self._raw) == rows:
+                self._keep_own(self._own - vids)
+                log.info("translator: VLAN %s taken out of %s, read back", names, self.host)
+                return
+            left = "the table reads back differently"
+        except polled.ERRORS as exc:
+            left = str(exc)
+        self._sweep_t = time.time()
+        log.info("translator: NOT CONFIRMED on %s (%s); writing the old VLAN table back", self.host, left)
+        try:
+            self.api.post("vlan.b", plan.before("vlan.b", raw))
+        except polled.ERRORS as exc:
+            log.info("WARNING: %s did not take its VLAN table back (%s): check its web page", self.host, exc)
 
     def push(self, want, live):
         if self.read_only:
@@ -420,6 +475,7 @@ class SwosFullBackend(PolledBackend):
             log.info("translator: NOT SENT to %s: %s", self.host, "; ".join(no))
             return False
         ops = plan.operations(want, live, raw)
+        self._keep_own(self._own | plan.added(want, live, raw))
         log.info("translator: %d writes for %s", len(ops), self.host)
         try:
             for page, value in ops:
@@ -473,4 +529,8 @@ class SwosFullBackend(PolledBackend):
 
     def _reconcile(self, drift=False):
         result = super()._reconcile(drift)
-        return result if self.apply_enabled else True   # read-only, nothing is ever sent, whatever the comparison said
+        if not self.apply_enabled:
+            return True   # read-only, nothing is ever sent, whatever the comparison said
+        if result is True and not self.first.held:
+            self._sweep()
+        return result

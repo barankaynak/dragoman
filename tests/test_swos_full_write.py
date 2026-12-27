@@ -62,6 +62,8 @@ def cut(state):
 
 
 class Case(unittest.TestCase):
+    unused = frozenset()     # networks the controller has and no port uses
+
     def start(self, protect="", first="apply", apply="1", change=None, drop=(), **env):
         self.switch = test_swos.Switch(drop=drop)
         s = self.switch
@@ -87,7 +89,7 @@ class Case(unittest.TestCase):
         """The controller's config for the switch as it was at the start, with `changes` like p3={"native": 30}."""
         raw = self.before
         live = swos_full.config(*(raw[p] for p in ("fwd.b", "vlan.b", "link.b", "rstp.b", "lacp.b", "poe.b"))).ports
-        vids = sorted({1, 20, 30, 40} | {v for c in changes.values() for v in {c.get("native"), *c.get("tagged", ())} if v})
+        vids = sorted({1, 20, 30, 40} | self.unused | {v for c in changes.values() for v in {c.get("native"), *c.get("tagged", ())} if v})
         ports = {}
         for i, p in live.items():
             native = p.native or 1    # UniFi has no other word for a port whose default VLAN is 1
@@ -275,7 +277,7 @@ class Writing(Case):
 
 class Refusing(Case):
     def test_the_uplink_is_never_changed(self):
-        for change in ({"native": 20}, {"tagged": {20}}, {"tagged": {20, 30, 40}}, {"enabled": False}, {"stp": False}, {"name": "Other"}):
+        for change in ({"native": 20}, {"tagged": {20}}, {"tagged": {30, 40}}, {"enabled": False}, {"stp": False}, {"name": "Other"}):
             with self.subTest(change):
                 self.start()
                 self.assertIs(self.apply(p27=change, p3={"native": 30}), False)
@@ -353,6 +355,178 @@ class Refusing(Case):
         self.start(apply="0", SWOS_SHOW_VLANS="1")
         self.assertIs(self.apply(p3={"native": 30}, p1={"poe": "shutdown"}), True)
         self.assertEqual(self.sent(), [])
+
+
+class Networks(Case):
+    """A network added to or deleted from the controller: it is on every port that allows all networks, the uplink too."""
+    ROW = {"nm": "", "vid": 999, "piso": 1, "lrn": 1, "mrr": 0, "igmp": 0}
+
+    def with_999(self, *ports):
+        live = swos_full.config(*(self.before[p] for p in ("fwd.b", "vlan.b", "link.b", "rstp.b", "lacp.b", "poe.b"))).ports
+        return {f"p{i}": {"tagged": live[i].tagged | {999}} for i in ports}
+
+    def row(self, vid=999):
+        return next((v for v in self.switch.pages["vlan.b"] if v["vid"] == vid), None)
+
+    def own(self):
+        with open(self.b._own_file) as fh:
+            return swos_full.json.load(fh)["vlans"]
+
+    def old_table(self):
+        self.assertEqual(sorted(self.switch.pages["vlan.b"], key=lambda v: v["vid"]), self.before["vlan.b"])
+
+    def test_added_and_deleted(self):
+        self.start(protect="1,12")
+        self.assertIs(self.apply(**self.with_999(1, 12, 25, 27)), True)
+        self.assertEqual(self.sent(), ["vlan.b"])
+        self.assertEqual(self.row(), {**self.ROW, "mbr": mask(1, 12, 25, 27)})
+        self.assertEqual([v for v in self.switch.pages["vlan.b"] if v["vid"] != 999], self.before["vlan.b"])
+        self.assertEqual((self.differs("fwd.b"), self.own()), ({}, [999]))
+        self.assertIs(self.apply(**self.with_999(1, 12, 25, 27)), True)
+        self.assertEqual(self.sent(), ["vlan.b"])
+        self.assertIs(self.apply(), True)      # out of the ports, read back, and only then out of the table
+        self.assertEqual(self.sent(), ["vlan.b"] * 3)
+        self.assertEqual({v["vid"]: v["mbr"] for v in self.switch.states[1]["vlan.b"]}[999], 0)
+        self.old_table()
+        self.assertEqual((self.differs("fwd.b"), self.own()), ({}, []))
+        self.assertIs(self.apply(), True)
+        self.assertEqual(self.sent(), ["vlan.b"] * 3)
+
+    def test_the_agent_remembers_across_a_restart(self):
+        b = self.start()
+        self.apply(**self.with_999(25, 27))
+        self.b = swos_full.SwosFullBackend(os.path.dirname(b._own_file))
+        self.assertIs(self.apply(), True)
+        self.old_table()
+
+    def test_without_its_record_the_uplink_stays_closed(self):
+        b = self.start()
+        self.apply(**self.with_999(25, 27))
+        with open(b._own_file, "w") as fh:
+            fh.write("[")
+        self.b = swos_full.SwosFullBackend(os.path.dirname(b._own_file))
+        self.assertIs(self.apply(), False)
+        self.assertIn("port 27 is in SWOS_UPLINK and would change", self.said)
+        self.assertEqual(self.row()["mbr"], mask(25, 27))
+
+    def test_a_vlan_of_its_own_can_be_added_to_a_protected_port_later(self):
+        self.start(protect="12")
+        self.apply(**self.with_999(5))
+        self.assertIs(self.apply(**self.with_999(5, 12, 27)), True)
+        self.assertEqual(self.row()["mbr"], mask(5, 12, 27))
+
+    def test_the_first_tagged_vlan_of_a_protected_access_port(self):
+        self.start(protect="12")
+        self.assertIs(self.apply(**self.with_999(12, 13)), True)
+        self.assertIs(self.apply(), True)
+        self.old_table()
+        self.assertEqual(self.differs("fwd.b"), {"vlni": [13]})     # an open port follows the rule for access ports, 12 is as it was
+
+    def test_nothing_else_changes_on_a_protected_port(self):
+        self.start(protect="2,6,12")
+        for more in ({"tagged": {30, 999}}, {"tagged": {999}, "name": "Other"}, {"tagged": {999}, "native": 30}, {"tagged": {999}, "stp": False},
+                     {"tagged": {999}, "poe": "shutdown"}, {"tagged": {1, 999}}, {"native": 999}):
+            with self.subTest(more):
+                self.assertIs(self.apply(p12=more), False)
+        for port in (2, 6):     # its VLAN Receive or VLAN mode would have to change
+            with self.subTest(port=port):
+                self.assertIs(self.apply(**self.with_999(port)), False)
+        self.assertEqual(self.sent(), [])
+
+    def test_the_uplink_keeps_a_vlan_the_controller_still_has(self):
+        self.start()
+        self.apply(**self.with_999(25, 27))
+        self.assertIs(self.apply(**self.with_999(25)), False)
+        self.assertIn("port 27 is in SWOS_UPLINK and would change", self.said)
+        self.assertEqual(self.row()["mbr"], mask(25, 27))
+
+    def test_a_vlan_somebody_else_made_is_never_taken_out(self):
+        self.start(change=lambda s: s["vlan.b"].append({**self.ROW, "mbr": mask(5)}))
+        self.assertIs(self.apply(p5={"tagged": set()}), True)
+        self.assertEqual(self.row(), {**self.ROW, "mbr": 0})
+        self.assertIsNotNone(self.row(500))
+        self.assertIs(self.apply(**self.with_999(27)), False)
+
+    def test_a_row_that_was_named_on_the_switch_stays(self):
+        self.start()
+        self.apply(**self.with_999(5))
+        self.row()["nm"] = name("mine")
+        self.assertIs(self.apply(), True)
+        self.assertEqual(self.row(), {**self.ROW, "nm": name("mine"), "mbr": 0})
+
+    def test_a_row_made_again_by_hand_is_not_the_agents(self):
+        self.start()
+        self.apply(**self.with_999(5))
+        self.switch.pages["vlan.b"].remove(self.row())
+        self.assertIs(self.apply(), True)
+        self.assertEqual(self.own(), [])
+        self.switch.pages["vlan.b"].append({**self.ROW, "mbr": 0})
+        self.assertIs(self.apply(), True)
+        self.assertIsNotNone(self.row())
+
+    def test_a_network_without_ports_stays_until_it_is_deleted(self):
+        self.start()
+        self.apply(**self.with_999(5))
+        self.unused = {999}
+        self.assertIs(self.apply(), True)
+        self.assertEqual(self.row(), {**self.ROW, "mbr": 0})
+        self.unused = frozenset()
+        self.assertIs(self.apply(), True)
+        self.old_table()
+
+    def test_a_port_that_is_off_gives_it_up_too(self):
+        self.start()
+        self.apply(**self.with_999(5, 7))
+        self.apply(p5={"enabled": False, "native": None, "tagged": set()}, **self.with_999(7))
+        self.assertEqual(self.row()["mbr"], mask(5, 7))
+        self.assertIs(self.apply(p5={"enabled": False, "native": None, "tagged": set()}), True)
+        self.old_table()
+
+    def test_a_config_without_vlans_deletes_nothing(self):
+        self.start()
+        self.apply(**self.with_999(5, 27))
+        text = "\n".join(x for x in self.controller().splitlines() if not x.startswith("switch.vlan."))
+        self.assertIsNot(self.b.apply(text), True)
+        self.assertEqual((self.row()["mbr"], self.b._gone), (mask(5, 27), frozenset()))
+
+    def test_a_table_that_does_not_stick(self):
+        self.start()
+        self.apply(**self.with_999(5))
+        self.unused = {999}
+        self.apply()
+        self.unused, sent = frozenset(), len(self.sent())
+        self.switch.drop.add("vlan.b")
+        self.assertIs(self.apply(), True)
+        self.assertIn("NOT CONFIRMED", self.said)
+        self.apply()                           # not every minute
+        self.assertEqual((self.own(), self.row()["mbr"], len(self.sent()) - sent), ([999], 0, 0))
+        self.switch.drop.clear()
+        self.b._sweep_t = 0
+        self.assertIs(self.apply(), True)
+        self.old_table()
+
+    def test_a_push_that_fails_leaves_no_vlan_behind(self):
+        b = self.start()
+        real, calls = b.api.post, []
+
+        def flaky(page, value):
+            real(page, value)
+            calls.append(page)
+            if len(calls) == 1:
+                raise OSError("connection reset")
+        b.api.post = flaky
+        self.assertIs(self.apply(**self.with_999(5, 27)), False)
+        self.old_table()
+        self.apply()
+        self.assertEqual(self.own(), [])
+
+    def test_nothing_is_taken_out_while_held_or_dry(self):
+        b = self.start()
+        self.apply(**self.with_999(5))
+        os.environ["SWOS_APPLY"], n = "0", len(self.sent())
+        self.b = swos_full.SwosFullBackend(os.path.dirname(b._own_file))
+        self.apply()
+        self.assertEqual(len(self.sent()), n)
 
 
 class Breaking(Case):

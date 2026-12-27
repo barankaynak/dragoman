@@ -70,12 +70,19 @@ switch, and a PoE port can be power-cycled. Save a backup on the switch's System
 in `SWOS_PROTECT` until you trust it.
 
 - **SwOS undoes nothing by itself.** A change that cuts the agent off stays until somebody reaches the switch another way, in the
-  worst case with a factory reset. So `SWOS_UPLINK` is required and nothing on that port is ever changed, not its name either.
-  `SWOS_PROTECT` does the same for other ports: put the port of the machine the agent runs on there, and every switch and access
-  point. A config that would change such a port is refused whole.
+  worst case with a factory reset. So `SWOS_UPLINK` is required and nothing on that port is ever changed, not its name either, but
+  for a new network (below). `SWOS_PROTECT` does the same for other ports: put the port of the machine the agent runs on there, and
+  every switch and access point. A config that would change such a port is refused whole.
+- **A new network.** UniFi puts it, tagged, on every port that allows all networks, mostly the uplink too. So a VLAN that the switch
+  does not have yet, or that the agent has added, may be added to the uplink and the protected ports as well. The VLANs they carry, and
+  all their other settings, stay as they are.
+- **A deleted network.** The agent takes a VLAN out of the uplink, the protected ports and the switch's VLAN table only if it added
+  the VLAN itself (it keeps a list in `swos_full-vlans.json` in its state directory), the controller no longer has it, and its row
+  still has the settings the agent gave it. The row goes last, once no port uses it. A VLAN made on the switch always stays.
 - After an adoption nothing is sent until the controller's config matches the switch (`docs/seed.md`).
 - Only ports that differ are touched. What a port has that UniFi cannot say (a mode other than strict, Force VLAN ID) stays until
-  its VLANs change; the port is then made strict. A VLAN keeps its name and settings, also without members.
+  its VLANs change; the port is then made strict. A VLAN keeps its name and settings, also without members. UniFi does not send the
+  names of networks: a VLAN the agent adds has none.
 - VLANs are widened before a port moves and narrowed after. What was written is read back for up to 30 s, and if it differs the
   pages that were sent are put back as they were read.
 - A port whose default VLAN is 1 without being a member of it is what the controller calls "Default" there, and is left so: VLAN 1 is
@@ -110,5 +117,5 @@ own settings pages, and power equals voltage times current. Adopted over inform 
 has been written there with the agent's own requests (spanning tree, PoE, an access VLAN, name and off for one empty port) and put
 back; no other port lost its link. From the controller, a name, an access VLAN with its "VLAN Receive", a PoE power cycle, and a port
 switched off and on again have run there. A device on a port moved to another VLAN got an address there and answered. Tagged VLANs
-were taken from and added to an access point's port, and its other VLANs kept their devices. Not proven: link aggregation, other models
-and versions. Speed codes above 10G are taken from SwOS Lite.
+were taken from and added to an access point's port, and its other VLANs kept their devices. Not proven: a network added to and deleted
+from the controller (simulated switch only), link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.

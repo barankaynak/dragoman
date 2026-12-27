@@ -37,6 +37,7 @@ class Raw(NamedTuple):
     lacp: dict
     model: str = ""
     poe: dict | None = None
+    closed: frozenset = frozenset()     # the uplink and the ports in SWOS_PROTECT
 
     @property
     def count(self):
@@ -71,16 +72,29 @@ def changed(want, live):
     return {where for where, _, _ in portcfg.diff(want, live) if where != "switch"}
 
 
-def refusals(want, live, raw, uplink, protect=frozenset()):
+def _only_own_vlans(idx, want, live, raw, fwd, own, gone):
+    """Whether all that changes on a port is that it gets, tagged, a VLAN the switch did not have or the agent made (`own`),
+    or loses one the agent made and the controller no longer has (`gone`). What the port carried before is not touched."""
+    p, have, i = want.ports[idx], live.ports[idx], idx - 1
+    if p._replace(tagged=have.tagged) != have:
+        return False
+    theirs = {v["vid"] for v in raw.vlan} - own | {1}
+    same = all(fwd[k][i] == raw.fwd[k][i] for k in ("vlan", "vlni", "dvid")) and bit(fwd["fvid"], i) == bit(raw.fwd["fvid"], i)
+    return same and not (p.tagged - have.tagged) & theirs and have.tagged - p.tagged <= gone
+
+
+def refusals(want, live, raw, uplink, protect=frozenset(), own=frozenset(), gone=frozenset()):
     """Why `want` must not be sent, in words; empty when it may be. Nothing on SwOS undoes a change that cuts the agent
-    off, so the uplink is not the controller's to change at all."""
+    off, so the uplink is not the controller's to change, but for the VLANs the agent itself adds (_only_own_vlans)."""
     out = unknown(raw)
     if out:
         return out
     if not uplink:
         out.append("SWOS_UPLINK is not set, so the port that must stay reachable is not known")
-    out += portcfg.protected(want, live, {uplink} - {0, None}, "SWOS_UPLINK")
-    out += portcfg.protected(want, live, frozenset(protect) - {uplink}, "SWOS_PROTECT")
+    fwd = _pages(want, live, raw)["fwd.b"]
+    kept = {i for i in frozenset(protect) | {uplink} - {0, None} if not _only_own_vlans(i, want, live, raw, fwd, own, gone)}
+    out += portcfg.protected(want, live, kept & {uplink}, "SWOS_UPLINK")
+    out += portcfg.protected(want, live, kept - {uplink}, "SWOS_PROTECT")
     for idx in sorted(changed(want, live)):
         if raw.lacp["grp"][idx - 1] or raw.lacp["mode"][idx - 1] == STATIC:
             out.append(f"port {idx} is in a link aggregation: take it out on the switch first")
@@ -118,6 +132,22 @@ def _table(members, raw):
     return [_posted({**rows.get(vid, NEW_VLAN), "vid": vid, "mbr": mbr}, VLAN) for vid, mbr in sorted(members.items())]
 
 
+def added(want, live, raw):
+    """The VLANs a push of `want` adds to the switch's table."""
+    return set(_members(want, live, raw)) - {v["vid"] for v in raw.vlan}
+
+
+def unused(raw, gone):
+    """The VLANs of `gone` that no port uses and whose row is still as the agent made it."""
+    return {v["vid"] for v in raw.vlan if v["vid"] in gone and not v["mbr"] and v["vid"] not in raw.fwd["dvid"]
+            and all(v[k] == x for k, x in NEW_VLAN.items())}
+
+
+def without(vids, raw):
+    """vlan.b as read, less the rows of `vids`."""
+    return _table({v["vid"]: v["mbr"] for v in raw.vlan if v["vid"] not in vids}, raw)
+
+
 def _pages(want, live, raw):
     """{page: value} that make the switch run `want`, for the pages that hold one value per port."""
     fwd, link = ({k: list(v) if isinstance(v, list) else v for k, v in _posted(page, fields).items()}
@@ -130,7 +160,8 @@ def _pages(want, live, raw):
         elif p.native is None and fwd["dvid"][i] in p.tagged:
             fwd["dvid"][i] = 1            # its default VLAN would leave the port untagged
         if p.native and not p.tagged:     # an access port ("Block All"): what comes in with a tag is dropped
-            fwd["vlni"][i] = ONLY_UNTAGGED
+            if idx not in raw.closed or p.native != have.native:   # there only a VLAN of the agent's own can have gone
+                fwd["vlni"][i] = ONLY_UNTAGGED
         elif fwd["vlni"][i] == ONLY_UNTAGGED:
             fwd["vlni"][i] = ANY
         fwd["vlan"][i] = STRICT
