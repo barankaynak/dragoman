@@ -560,7 +560,7 @@ def validate(env):
     if backend == "tplink" and env.get("TPLINK_READ_ONLY") == "1" and env.get("TPLINK_APPLY") == "1":
         errors.append("TPLINK_APPLY=1: not possible with TPLINK_READ_ONLY=1")
     if backend == "swos_full" and env.get("SWOS_APPLY") == "1":
-        warnings.append("SWOS_APPLY=1: changing a switch on full SwOS is only tried on four ports of one switch (docs/swos_full.md)")
+        warnings.append("SWOS_APPLY=1: changing a switch on full SwOS is only tried on one switch (docs/swos_full.md)")
     if backend == "horaco" and env.get("HORACO_APPLY") == "1":
         if not int(env.get("HORACO_UPLINK") or 0):
             errors.append("HORACO_UPLINK: required with HORACO_APPLY=1 (nothing on the switch undoes a change that cuts the agent off)")

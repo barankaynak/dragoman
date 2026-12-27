@@ -1,8 +1,8 @@
 # MikroTik full SwOS backend
 
 > **A starting point.** It has read one CRS328-24P-4S+ on SwOS 2.20 right, all 28 ports,
-> and a UniFi Cloud Gateway Fiber has adopted it. **Changing it has only been tried on four ports of
-> that switch.**
+> and a UniFi Cloud Gateway Fiber has adopted it. **Changing it has only been tried on that
+> switch.**
 
 `DEVICE_BACKEND=swos_full` shows a MikroTik on full SwOS (CRS3xx, CSS3xx) in the controller, over the API its own web page
 uses. **It does not change the switch** unless `SWOS_APPLY=1` is set: it sends GET requests only, and refuses anything else before
@@ -117,5 +117,6 @@ own settings pages, and power equals voltage times current. Adopted over inform 
 has been written there with the agent's own requests (spanning tree, PoE, an access VLAN, name and off for one empty port) and put
 back; no other port lost its link. From the controller, a name, an access VLAN with its "VLAN Receive", a PoE power cycle, and a port
 switched off and on again have run there. A device on a port moved to another VLAN got an address there and answered. Tagged VLANs
-were taken from and added to an access point's port, and its other VLANs kept their devices. Not proven: a network added to and deleted
-from the controller (simulated switch only), link aggregation, other models and versions. Speed codes above 10G are taken from SwOS Lite.
+were taken from and added to an access point's port, and its other VLANs kept their devices. A network added to the controller came
+to the uplink and three other ports, and left them and the VLAN table when it was deleted. Not proven: link aggregation, other models
+and versions. Speed codes above 10G are taken from SwOS Lite.
