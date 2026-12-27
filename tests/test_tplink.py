@@ -25,12 +25,14 @@ class Switch(http.server.ThreadingHTTPServer):
     """`drop`: cgi pages that answer but do nothing. `break_on`: the number of the change that gets no answer."""
     daemon_threads = True
 
-    def __init__(self, password="secret&1", drop=(), break_on=None, login_status=200):
+    def __init__(self, password="secret&1", drop=(), break_on=None, login_status=200, cookies=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.password, self.drop, self.break_on = password, set(drop), break_on
         self.login_status = login_status   # of its login page: 401 on a TL-SG108E from 2017
+        self.cookies, self.cookie = cookies, None     # a TL-SG108PE v5 goes by a cookie, not by the address
         self.run = {"vlans": {1: ["Default", 0xF7, 0], 140: ["VLAN140", 0x8, 0x80]}, "pvids": [1, 1, 1, 140, 1, 1, 1, 1],
                     "state": [1] * 8}
+        self.stale = False               # a login came with a cookie from before
         self.lags = [0] * 8              # the aggregation of each port
         self.flash = copy.deepcopy(self.run)
         self.enabled, self.open, self.logins, self.changes, self.saves, self.lost = 1, False, 0, [], 0, []
@@ -41,8 +43,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, body, status=200):
+    def answer(self, body, status=200, cookie=None):
         self.send_response(status)
+        if cookie:
+            self.send_header("Set-Cookie", cookie + ";Max-Age=600")
         self.end_headers()
         self.wfile.write(body.encode())
 
@@ -59,7 +63,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "logon.cgi":
             s.logins += 1
             s.open = form["password"] == s.password
-            return self.answer(LOGIN % (0 if s.open else 1), 200 if s.open else s.login_status)
+            s.stale = s.stale or "Cookie" in self.headers
+            s.cookie = f"H_P_SSID={s.logins:061}" if s.cookies and s.open else None
+            return self.answer(LOGIN % (0 if s.open else 1), 200 if s.open else s.login_status, s.cookie)
+        if s.cookies and self.headers.get("Cookie") != s.cookie:
+            return self.answer(LOGIN % 0, s.login_status)
         if path == "Logout.htm" or not s.open:
             s.open = False
             return self.answer(LOGIN % 0, s.login_status)
@@ -167,6 +175,17 @@ class TplinkTest(unittest.TestCase):
         self.assertRaisesRegex(PermissionError, "refused the login", b.read_config)
         self.assertRaisesRegex(PermissionError, "tried again", b.read_config)
         self.assertEqual(self.switch.logins, 1)
+
+    def test_a_login_by_cookie(self):
+        b = self.start(cookies=True)
+        for _ in range(2):                           # each visit has its own
+            b._read_t = 0
+            b.read_state()
+            self.assertIsNone(b.web.cookie)
+            self.assertFalse(self.switch.open)       # logged out, which takes the cookie too
+        self.assertEqual((self.switch.logins, self.switch.stale), (2, False))
+        self.assertIs(self.apply({**same(), 2: access(3)}), True)
+        self.assertEqual((self.switch.run["pvids"][1], self.switch.saves), (140, 1))
 
     def test_other_pages_are_a_failed_read(self):
         self.start()

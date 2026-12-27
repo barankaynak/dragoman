@@ -64,17 +64,21 @@ class Web:
     def __init__(self, host, port, user, password):
         self.host, self.port, self.user, self.password = host, port, user, password
         self.refused = 0          # when the switch last refused the login
+        self.cookie = None        # of this visit; older hardware sends none and goes by address
 
     def _request(self, method, path, form=None):
         conn = http.client.HTTPConnection(self.host, self.port, timeout=TIMEOUT)
         headers = {"Referer": f"http://{self.host}/"}   # it answers no request without one
         if form is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if self.cookie:
+            headers["Cookie"] = self.cookie
         try:
             with webread.deadline(conn):
                 conn.request(method, path, None if form is None else urllib.parse.urlencode(form), headers)
                 r = conn.getresponse()
                 body = webread.read(r).decode("latin-1")
+                self.cookie = (r.getheader("Set-Cookie") or "").partition(";")[0].strip() or self.cookie
         except http.client.HTTPException as exc:   # what it does for a page it does not have
             raise OSError(f"{path.partition('?')[0]}: {type(exc).__name__}") from None
         finally:
@@ -88,6 +92,7 @@ class Web:
         """Log in, yield get(path, **query), log out. Raises OSError or ValueError."""
         if self.refused and time.monotonic() - self.refused < REFUSED:
             raise PermissionError(f"{self.host} refused the login; tried again {REFUSED // 60} minutes after that")
+        self.cookie = None
         page = self._request("POST", "/logon.cgi", {"username": self.user, "password": self.password, "cpassword": "",
                                                     "logon": "Login"})
         m = re.search(r"logonInfo\s*=\s*new Array\(\s*(\d+)", page)
@@ -103,6 +108,7 @@ class Web:
         finally:
             with contextlib.suppress(OSError):
                 self._request("GET", "/Logout.htm")
+            self.cookie = None
 
     def _page(self, path, form=None, **query):
         body = self._request("GET" if form is None else "POST",

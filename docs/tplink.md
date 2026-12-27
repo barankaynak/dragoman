@@ -14,8 +14,9 @@ Turn on 802.1Q VLAN on the switch first (that deletes its port-based VLANs, so t
 
 - **The password crosses the network in clear text** at every login, twice a minute or more: the switch offers nothing
   else. Use one that is used nowhere else, and keep the switch on a management network.
-- The switch remembers a login by address, not by cookie. The agent logs out after every visit; still, run nothing else
-  you do not trust at its address. Using the web page yourself while the agent runs may end your login or the agent's.
+- The switch remembers a login by address, or by a cookie as a TL-SG108PE 5.0 does. The agent logs out after every visit;
+  still, run nothing else you do not trust at its address. Using the web page yourself while the agent runs may end your
+  login or the agent's.
 - After a refused login the agent waits ten minutes before it tries again.
 
 With `TPLINK_READ_ONLY=1` the agent only shows the switch. The switch takes changes as ordinary GET requests, so the agent does not
@@ -80,6 +81,9 @@ On a TL-SG108PE v2, from the controller and on a port with nothing plugged in: a
 config of all ports read right, and the first-push hold and its release. The undo ran there too, with one write that
 failed and with one dropped without an error (both forced in the agent): both times the switch's backup file was identical to
 the one before.
+
+A TL-SG108PE 5.0 (firmware 1.0.0 Build 20230218) is shown and adopted with `TPLINK_READ_ONLY=1`. Leave it at that: it carries out a
+change of an 802.1Q VLAN but sends no answer to it, not in 45 seconds either, which the agent takes for a failed write.
 
 Not proven: traffic through a port after its change; an undo when the agent has really lost the switch, and turning the
 switch off and on for it; other models.
