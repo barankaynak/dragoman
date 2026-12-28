@@ -35,6 +35,9 @@ SPEEDS = {2: 10, 3: 10, 4: 100, 5: 100, 6: 1000}   # spd_act; 0: no link
 HALF = (2, 4)
 WITH_FLOW = (1, 6)       # speed settings for which the page sends flow control: auto and 1000M
 UNTAGGED, TAGGED, OUT = 0, 1, 2   # selType_N
+# The page a browser sends each change from.
+FORMS = {"/qvlanSet.cgi": "Vlan8021QRpm.htm", "/vlanPvidSet.cgi": "Vlan8021QPvidRpm.htm",
+         "/port_setting.cgi": "PortSettingRpm.htm", "/savingconfig.cgi": "SavingConfigRpm.htm"}
 # All a read needs. The switch takes changes as GET requests too (qvlanSet.cgi?...), so the method says nothing.
 READING = frozenset({("POST", "/logon.cgi"), ("GET", "/Logout.htm"), ("GET", "/Vlan8021QRpm.htm"),
                      ("GET", "/Vlan8021QPvidRpm.htm"), ("GET", "/PortSettingRpm.htm"), ("GET", "/PortStatisticsRpm.htm")})
@@ -68,7 +71,8 @@ class Web:
 
     def _request(self, method, path, form=None):
         conn = http.client.HTTPConnection(self.host, self.port, timeout=TIMEOUT)
-        headers = {"Referer": f"http://{self.host}/"}   # it answers no request without one
+        # It answers no request without one.
+        headers = {"Referer": f"http://{self.host}/{FORMS.get(path.partition('?')[0], '')}"}
         if form is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         if self.cookie:
@@ -197,6 +201,14 @@ def set_vlan(raw, vid, plain, tagged):
     sel = {f"selType_{i + 1}": UNTAGGED if plain >> i & 1 else TAGGED if tagged >> i & 1 else OUT for i in range(raw.count)}
     name = raw.vlans[vid][0] if vid in raw.vlans else f"VLAN{vid}"
     return "qvlanSet.cgi", {"vid": vid, "vname": name, **sel, "qvlan_add": "Add/Modify"}
+
+
+def took(query, vlans):
+    """Whether `vlans`, a Raw's, shows what a qvlanSet.cgi with `query` asked for."""
+    if "qvlan_del" in query:
+        return query["selVlans"] not in vlans
+    sel = [query[k] for k in sorted((k for k in query if k.startswith("selType_")), key=lambda k: int(k[8:]))]
+    return vlans.get(query["vid"], ())[1:] == tuple(sum(1 << i for i, s in enumerate(sel) if s == kind) for kind in (UNTAGGED, TAGGED))
 
 
 def moves(old, new, raw, pvids, new_pvids):
@@ -330,12 +342,47 @@ class TplinkBackend(PolledBackend):
             return True   # nothing is ever sent, whatever the comparison said
         return self._save() if result is True and self._unsaved else result
 
-    def _send(self, get, ops):
-        for page, query in ops:
-            log.info("  %s %s", page, urllib.parse.urlencode(query))
-            tip = re.search(r'var tip\s*=\s*"([^"]*)"', get(page, **query))
-            if tip and tip[1] and "success" not in tip[1].lower():
-                raise ValueError(f"{page}: {tip[1]}")
+    def _send(self, ops):
+        """In one visit, or a new one after each change that got no answer."""
+        ops = list(ops)
+        while ops:
+            silent = None
+            with self.web.visit() as get:
+                while ops and not silent:
+                    page, query = ops.pop(0)
+                    log.info("  %s %s", page, urllib.parse.urlencode(query))
+                    try:
+                        answer = get(page, **query)
+                    except TimeoutError:
+                        if page != "qvlanSet.cgi":
+                            raise
+                        silent = query   # a TL-SG108PE 5.0 carries it out and never answers: its table tells
+                        continue
+                    tip = re.search(r'var tip\s*=\s*"([^"]*)"', answer)
+                    if tip and tip[1] and "success" not in tip[1].lower():
+                        raise ValueError(f"{page}: {tip[1]}")
+            if silent:
+                if not took(silent, self._read_patiently(lambda raw, asked=silent: took(asked, raw.vlans)).vlans):
+                    raise OSError("qvlanSet.cgi: no answer, and the VLAN is not as asked")
+                log.info("  no answer, but the switch's table shows the change")
+
+    def _read_patiently(self, enough=lambda raw: True):
+        """The switch's Raw, read again for up to CONFIRM seconds until it answers and `enough(raw)`. The last one read
+        otherwise; raises one of polled.ERRORS when there was none."""
+        end, raw, failed = time.monotonic() + CONFIRM, None, None
+        while True:
+            try:
+                with self.web.visit() as get:
+                    raw = self._read_raw(get)
+                if enough(raw):
+                    return raw
+            except polled.ERRORS as exc:
+                failed = exc
+            if time.monotonic() >= end:
+                if raw is None:
+                    raise failed
+                return raw
+            time.sleep(2)
 
     def refused(self, want, live):
         return refusals(want, live, self._raw, self.uplink, self.protect)
@@ -351,8 +398,7 @@ class TplinkBackend(PolledBackend):
         ops = operations(want, raw)
         log.info("translator: %d writes for %s", len(ops), self.host)
         try:
-            with self.web.visit() as get:
-                self._send(get, ops)
+            self._send(ops)
             left = self.differs(want, CONFIRM)
         except polled.ERRORS as exc:
             left = f"a write failed: {exc}"
@@ -380,8 +426,7 @@ class TplinkBackend(PolledBackend):
     def _undo(self, live, raw):
         """False once the switch runs its settings from before the push again, None when that is not known."""
         try:
-            with self.web.visit() as get:
-                self._send(get, restore(self._read_raw(get), raw))
+            self._send(restore(self._read_patiently(), raw))
         except polled.ERRORS as exc:
             log.info("translator: %s did not take the old settings back (%s)", self.host, exc)
         # Without what UniFi cannot express, an odd port would count as different from itself.

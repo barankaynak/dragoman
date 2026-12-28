@@ -22,16 +22,18 @@ LAGS = "lagIds:[\n%s\n],\nlagMbrs:[\n0,0x0,0x0\n]\n};var tip = \"\";\n</script>"
 
 
 class Switch(http.server.ThreadingHTTPServer):
-    """`drop`: cgi pages that answer but do nothing. `break_on`: the number of the change that gets no answer."""
+    """`drop`: cgi pages that answer but do nothing. `break_on`: the number of the change that gets no answer.
+    `mute`: a VLAN change is carried out (unless dropped) and never answered, as on a TL-SG108PE 5.0."""
     daemon_threads = True
 
-    def __init__(self, password="secret&1", drop=(), break_on=None, login_status=200, cookies=False):
+    def __init__(self, password="secret&1", drop=(), break_on=None, login_status=200, cookies=False, mute=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.password, self.drop, self.break_on = password, set(drop), break_on
         self.login_status = login_status   # of its login page: 401 on a TL-SG108E from 2017
         self.cookies, self.cookie = cookies, None     # a TL-SG108PE v5 goes by a cookie, not by the address
         self.run = {"vlans": {1: ["Default", 0xF7, 0], 140: ["VLAN140", 0x8, 0x80]}, "pvids": [1, 1, 1, 140, 1, 1, 1, 1],
                     "state": [1] * 8}
+        self.mute, self.closing, self.referers = mute, threading.Event(), {}
         self.stale = False               # a login came with a cookie from before
         self.lags = [0] * 8              # the aggregation of each port
         self.flash = copy.deepcopy(self.run)
@@ -92,6 +94,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path not in ("qvlanSet.cgi", "vlanPvidSet.cgi", "port_setting.cgi"):
             return None
         s.changes.append((path, q))
+        s.referers[path] = self.headers["Referer"].rpartition("/")[2]
         if len(s.changes) == s.break_on:
             return None                                   # the connection just closes
         if path not in s.drop:
@@ -107,6 +110,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 r["state"][int(q["portid"]) - 1] = int(q["state"])
             # Ports that are not in the VLAN of their PVID right now.
             s.lost.append([i + 1 for i, p in enumerate(r["pvids"]) if not r["vlans"].get(p, ["", 0, 0])[1] >> i & 1])
+        if s.mute and path == "qvlanSet.cgi":
+            s.closing.wait(5)
+            return None
         return self.answer('<script>var tip = "";</script>')
 
 
@@ -127,6 +133,7 @@ class TplinkTest(unittest.TestCase):
         self.switch = Switch(**kw)
         self.addCleanup(self.switch.server_close)
         self.addCleanup(self.switch.shutdown)
+        self.addCleanup(self.switch.closing.set)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = {"TPLINK_HOST": "127.0.0.1", "TPLINK_PORT": str(self.switch.server_address[1]), "TPLINK_USER": "admin",
@@ -334,6 +341,33 @@ class TplinkTest(unittest.TestCase):
                 self.assertIs(self.apply({**same(), 3: access(2), 8: {}}), False)
                 self.assertEqual((self.switch.run, self.switch.saves), (before, 0))
                 self.assertFalse(self.switch.open)
+
+    def test_a_vlan_change_without_an_answer_is_looked_up(self):
+        self.start(mute=True, cookies=True)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3):
+            self.assertIs(self.apply({**same(), 3: access(2), 8: {}}), True)     # makes VLAN 120
+            self.assertEqual((self.switch.run["vlans"][120][1], self.switch.run["pvids"][2]), (0x4, 120))
+            self.assertEqual((self.switch.run, self.switch.saves), (self.switch.flash, 1))
+            self.assertIs(self.apply(same()), True)                              # and deletes it
+        self.assertNotIn(120, self.switch.run["vlans"])
+        self.assertEqual((self.switch.run, self.switch.saves), (self.switch.flash, 2))
+        self.assertTrue(all(not ports for ports in self.switch.lost), self.switch.lost)
+        self.assertEqual(len(self.switch.changes), len({str(c) for c in self.switch.changes}))   # nothing sent twice
+        self.assertEqual(self.switch.referers, {"qvlanSet.cgi": "Vlan8021QRpm.htm", "vlanPvidSet.cgi": "Vlan8021QPvidRpm.htm"})
+
+    def test_no_answer_and_no_change_is_undone_and_not_saved(self):
+        self.start(mute=True, drop={"qvlanSet.cgi"})
+        before = copy.deepcopy(self.switch.run)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3):
+            self.assertIs(self.apply({**same(), 3: access(3)}), False)
+        self.assertEqual((self.switch.run, self.switch.saves, len(self.switch.changes)), (before, 0, 1))
+
+    def test_no_answer_and_a_later_failure_is_undone(self):
+        self.start(mute=True, drop={"vlanPvidSet.cgi"})
+        before = copy.deepcopy(self.switch.run)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3):
+            self.assertIs(self.apply({**same(), 3: access(3)}), False)
+        self.assertEqual((self.switch.run, self.switch.saves), (before, 0))
 
     def test_a_failed_save_is_tried_again(self):
         self.start()

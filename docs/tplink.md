@@ -82,8 +82,10 @@ config of all ports read right, and the first-push hold and its release. The und
 failed and with one dropped without an error (both forced in the agent): both times the switch's backup file was identical to
 the one before.
 
-A TL-SG108PE 5.0 (firmware 1.0.0 Build 20230218) is shown and adopted with `TPLINK_READ_ONLY=1`. Leave it at that: it carries out a
-change of an 802.1Q VLAN but sends no answer to it, not in 45 seconds either, which the agent takes for a failed write.
+A TL-SG108PE 5.0 (firmware 1.0.0 Build 20230218) carries out a change of an 802.1Q VLAN but sends no answer to it, not in 45 seconds
+either. The agent waits ten seconds and then reads the VLAN table in a new visit: when the change is there it goes on, otherwise it writes the
+old settings back. Proven there, from Network 11.1 and on a port with nothing plugged in: another VLAN and back, saved each time, about 25
+seconds each. Not tried there: a new VLAN, a port disabled, the undo.
 
 Not proven: traffic through a port after its change; an undo when the agent has really lost the switch, and turning the
 switch off and on for it; other models.
