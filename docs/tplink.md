@@ -1,7 +1,7 @@
 # TP-Link Easy Smart backend
 
-> **A starting point.** It runs on one TL-SG108PE v2 (firmware 1.0.1 Build 20211021), adopted by a UDM Pro SE on Network
-> 11.1, where everything it sets and the undo are proven on an unused port ("Proven, and not"). Start in dry run.
+> **A starting point.** It runs on a TL-SG108PE v2, a TL-SG108PE 5.0 and a TL-SG108E V3, each adopted on Network 11.1. Everything it sets
+> and the undo are proven on the v2, on an unused port; on the other two, another VLAN ("Proven, and not"). Start in dry run.
 
 `DEVICE_BACKEND=tplink` puts a TP-Link Easy Smart switch behind the controller, through its web pages: it has no API, SNMP or
 command line. Other models of the series may have the same pages; when they differ, the agent says so and changes nothing.
@@ -76,7 +76,7 @@ config matches, so nothing is sent. The switch then goes back at its next restar
 
 ## Proven, and not
 
-On a TL-SG108PE v2, from the controller and on a port with nothing plugged in: another VLAN, one the switch did not have yet
+On a TL-SG108PE v2 (firmware 1.0.1 Build 20211021) with a UDM Pro SE, from the controller and on a port with nothing plugged in: another VLAN, one the switch did not have yet
 (added, and deleted when the port left it), and the port disabled and enabled, saved each time. Also the port table, the
 config of all ports read right, and the first-push hold and its release. The undo ran there too, with one write that
 failed and with one dropped without an error (both forced in the agent): both times the switch's backup file was identical to

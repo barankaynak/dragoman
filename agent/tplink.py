@@ -8,8 +8,8 @@
            narrowed after
   read-only  with TPLINK_READ_ONLY=1 none of the writes: ReadOnlyWeb asks for the login and the pages in READING only
 
-HTTP only, and the login sends the password in clear text. The switch remembers a login by address, not by cookie: the
-agent logs out after every visit, so nothing else at its address is let in.
+HTTP only, and the login sends the password in clear text. The switch remembers a login by address, or by a cookie as a
+TL-SG108PE 5.0 does: the agent logs out after every visit, so nothing else at its address is let in.
 """
 
 import contextlib
