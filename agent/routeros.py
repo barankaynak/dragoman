@@ -317,10 +317,30 @@ def operations(want, live, raw, ports):
     return ops
 
 
-def refusals(want, live, raw, protect):
+def places(table, carrier, port):
+    """The VLANs `carrier`, with the bridge port settings `port`, is (tagged, untagged) in with the VLAN table of vlan_table().
+    RouterOS adds a port to its pvid's VLAN by itself, unless the port takes only tagged frames."""
+    tagged, plain = ({v for v, m in kind.items() if carrier in m} for kind in table)
+    if port.get("frame-types") != ONLY_TAGGED:
+        plain.add(int(port.get("pvid") or 1))
+    return tagged, plain - tagged
+
+
+def refusals(want, live, raw, ports, protect):
     """Why `want` must not be sent, in words; empty when it may be. The rollback does not help where the agent still
     reaches the switch while what is behind a port no longer does: such a port is named in ROUTEROS_PROTECT."""
     out = portcfg.protected(want, live, protect, "ROUTEROS_PROTECT")
+    if protect and not out:   # what the comparison with `want` cannot show
+        now, then = vlan_table(raw), vlans_after(raw, operations(want, live, raw, ports))
+        old, new = groups(live, ports), groups(want, ports)
+        for i in sorted(protect):
+            bond = raw.bond_of(ports[i - 1])
+            carrier = bond or ports[i - 1]
+            if places(now, carrier, raw.ports[carrier]) != places(then, carrier, raw.ports[carrier]):
+                out.append(f"port {i} is in ROUTEROS_PROTECT and its place in the VLAN table would change: it is tagged in its pvid's VLAN, "
+                           "or untagged there while it takes only tagged frames, which the controller cannot express")
+            if bond and set(old[bond]) != set(new[bond]):
+                out.append(f"port {i} is in ROUTEROS_PROTECT and the ports of its aggregation would change")
     if protect and not yes(raw.bridge.get("vlan-filtering")):
         out.append(f"VLAN filtering would be turned on, which changes what ports {sorted(protect)} (ROUTEROS_PROTECT) carry: "
                    "turn it on yourself first")
@@ -627,7 +647,7 @@ class RouterOSBackend(PolledBackend):
         return bool(self._armed())
 
     def refused(self, want, live):
-        return refusals(want, live, self._raw, self.protect)
+        return refusals(want, live, self._raw, self.ports, self.protect)
 
     def push(self, want, live):
         raw, no = self._raw, self.refused(want, live)
@@ -720,11 +740,11 @@ class RouterOSBackend(PolledBackend):
         name = self._port_id("port-recovery", port)
         if name is None:
             return
-        if port in self.protect:
-            log.info("port-recovery port %d: not done (in ROUTEROS_PROTECT)", port)
+        bond, members = next(((b["name"], names(b.get("slaves"))) for b in self.rest("GET", "/interface/bonding")
+                              if b["name"].startswith(LAG) and name in names(b.get("slaves"))), (None, {name}))
+        if any(self.ports[i - 1] in members for i in self.protect):   # a bond is disabled and enabled as a whole
+            log.info("port-recovery port %d: not done (it, or a port of its aggregation, is in ROUTEROS_PROTECT)", port)
             return
-        bond = next((b["name"] for b in self.rest("GET", "/interface/bonding")
-                     if b["name"].startswith(LAG) and name in names(b.get("slaves"))), None)
         paths = [f"/interface/bridge/port/{p['.id']}" for p in self.rest("GET", "/interface/bridge/port")
                  if p.get("interface") == (bond or name)]
         paths += [f"/interface/{e['.id']}" for e in self.rest("GET", "/interface/ethernet")

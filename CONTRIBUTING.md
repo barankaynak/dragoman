@@ -98,7 +98,7 @@ same, so a backend is mostly translators plus a way to read the switch's state. 
 Arista, Zyxel, Dell and so on). A backend may start on a virtual switch, or read-only, as long as its doc says so
 at the top. These exist and need somebody with the hardware:
 
-- **MikroTik RouterOS 7** exists, and has made changes on a virtual MikroTik only (`docs/routeros.md`): reports from real
+- **MikroTik RouterOS 7** exists, and has changed no more than one port's VLAN on a physical one (`docs/routeros.md`): reports from real
   switches, trying its PoE (`ROUTEROS_POE`), and isolation and storm control, are what it needs next.
 - **MikroTik SwOS Lite** (`docs/swos.md`), **full SwOS** (`docs/swos_full.md`) and **TP-Link Easy Smart** (`docs/tplink.md`) have each
   run on one switch: reports from other models are what they need next.

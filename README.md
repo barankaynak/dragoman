@@ -24,7 +24,7 @@ your UniFi gear.
 | **Cisco Catalyst 3650** | Starting point | Starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
 | **OpenWrt**, Realtek RTL9302D | **Working** | **Working** | One real switch, in daily use | [switch](docs/switch.md) |
 | **OpenWrt**, other switches | Starting point | Starting point | A virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
-| **MikroTik**, RouterOS 7 | **Working** | Starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: a virtual switch only | [routeros](docs/routeros.md) |
+| **MikroTik**, RouterOS 7 | **Working** | Starting point | Showing: real CRS304, CRS305, CRS309 and CRS326. Changing: one port's VLAN on a real RB951G, the rest on a virtual switch | [routeros](docs/routeros.md) |
 | **MikroTik**, SwOS Lite | Starting point | Starting point | One real CSS610; changes on an unused port | [swos](docs/swos.md) |
 | **MikroTik**, full SwOS (CRS3xx, CSS3xx) | Starting point | Starting point | One real CRS328-24P-4S+ on a UCG Fiber; changes on ports in use | [swos_full](docs/swos_full.md) |
 | **TP-Link** Easy Smart | Starting point | Starting point | Two real TL-SG108PE (v2 and 5.0) and a TL-SG108E V3; changes on an unused port | [tplink](docs/tplink.md) |

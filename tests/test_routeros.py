@@ -377,6 +377,44 @@ class RouterOSTest(unittest.TestCase):
         self.assertIn("REFUSED: port 1 is in ROUTEROS_PROTECT", "\n".join(log.output))
         self.assertEqual(self.writes(), [])
 
+    def test_a_protected_port_keeps_its_place_in_the_vlan_table(self):
+        """What the controller's config cannot express, so the comparison with it does not show that it would be lost."""
+        for name, entry, frames in (("tagged in its own pvid", {"tagged": "bridge,ether1", "untagged": ""}, "admit-all"),
+                                    ("untagged in the pvid of a port that takes only tagged frames",
+                                     {"tagged": "bridge", "untagged": "ether1"}, "admit-only-vlan-tagged")):
+            with self.subTest(name):
+                self.sw.menus["/interface/bridge/vlan"] = [
+                    {".id": "*V1", "bridge": "bridge", "vlan-ids": "1", "dynamic": "false", **entry},
+                    *({".id": f"*V{v}", "bridge": "bridge", "vlan-ids": v, "dynamic": "false",
+                       "tagged": "ether1,ether2,ether3", "untagged": ""} for v in ("20", "30"))]
+                self.sw.menus["/interface/bridge/port"][0]["frame-types"] = frames
+                self.protect(1)
+                n = len(self.sw.calls)
+                one = {1: {"@1": "exclude"}} if frames != "admit-all" else {}
+                with self.assertLogs("dragoman.routeros", "INFO") as log:
+                    self.assertIs(self.b.apply(cfg({**one, 2: {"pvid": 20, "@2": "untagged"}})), False)
+                self.assertIn("port 1 is in ROUTEROS_PROTECT and its place in the VLAN table would change", "\n".join(log.output))
+                self.assertFalse([c for c in self.sw.calls[n:] if c[0] != "GET"])
+
+    def test_an_entry_that_only_says_what_the_pvid_does_may_go(self):
+        self.sw.menus["/interface/bridge/vlan"] = [
+            {".id": "*V1", "bridge": "bridge", "vlan-ids": "1", "dynamic": "false", "tagged": "", "untagged": "bridge,ether1"},
+            *({".id": f"*V{v}", "bridge": "bridge", "vlan-ids": v, "dynamic": "false", "tagged": "ether1,ether2,ether3",
+               "untagged": ""} for v in ("20", "30"))]
+        self.protect(1)
+        self.assertIs(self.b.apply(cfg({2: {"pvid": 20, "@2": "untagged"}})), True)
+        self.assertEqual(self.vlans()["1"], ("", "bridge"))
+
+    def test_the_bond_of_a_protected_port_is_protected(self):
+        self.assertIs(self.b.apply(cfg(self.LAG)), True)
+        self.protect(3)
+        n = len(self.writes())
+        self.assertIs(self.b.apply(cfg({**self.LAG, 1: {"opmode": "aggregate", "lag": "1"}})), False)
+        self.b.port_recovery(2)                                   # would disable the whole bond
+        self.assertEqual(len(self.writes()), n)
+        self.b.port_recovery(1)
+        self.assertEqual(len(self.writes()), n + 2)
+
     def test_no_command_changes_a_protected_port(self):
         self.b.protect, self.b.poe = frozenset({2}), 150
         self.b.tick()
