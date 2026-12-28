@@ -87,5 +87,7 @@ either. The agent waits ten seconds and then reads the VLAN table in a new visit
 old settings back. Proven there, from Network 11.1 and on a port with nothing plugged in: another VLAN and back, saved each time, about 25
 seconds each. Not tried there: a new VLAN, a port disabled, the undo.
 
+A TL-SG108E V3 (firmware 1.0.0 Build 20171214) does not answer that change either, and the same was proven there. It remembers a login by address.
+
 Not proven: traffic through a port after its change; an undo when the agent has really lost the switch, and turning the
 switch off and on for it; other models.
