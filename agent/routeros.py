@@ -8,7 +8,8 @@
            it is disabled, the bridge VLAN table, and the bridge's VLAN filtering and priority
   safety   RouterOS has no transaction, and every change is saved at once. So a scheduler entry is armed on the switch
            first: unless the agent reads its config back over a new connection and removes the entry, the switch puts
-           the old settings back by itself (ROUTEROS_ROLLBACK seconds)
+           the old settings back by itself (ROUTEROS_ROLLBACK seconds). A config that would change a port in
+           ROUTEROS_PROTECT is not sent at all
 
   read-only  with ROUTEROS_READ_ONLY=1 none of the writes: ReadOnly lets no request through that could change the switch,
            the controller is offered no feature, and its config is taken without being looked at
@@ -316,6 +317,16 @@ def operations(want, live, raw, ports):
     return ops
 
 
+def refusals(want, live, raw, protect):
+    """Why `want` must not be sent, in words; empty when it may be. The rollback does not help where the agent still
+    reaches the switch while what is behind a port no longer does: such a port is named in ROUTEROS_PROTECT."""
+    out = portcfg.protected(want, live, protect, "ROUTEROS_PROTECT")
+    if protect and not yes(raw.bridge.get("vlan-filtering")):
+        out.append(f"VLAN filtering would be turned on, which changes what ports {sorted(protect)} (ROUTEROS_PROTECT) carry: "
+                   "turn it on yourself first")
+    return out
+
+
 def vlans_after(raw, ops):
     """The static VLAN table once every one of `ops` is done, as (tagged, untagged) of Raw.members(). The comparison with
     `want` covers the mapped ports only; this one covers every other port in the table too."""
@@ -471,6 +482,7 @@ class RouterOSBackend(PolledBackend):
                          os.environ.get("ROUTEROS_REPIN", "0") == "1", "ROUTEROS_REPIN")
         self.bridge = os.environ.get("ROUTEROS_BRIDGE", "bridge")
         self.rollback = int(os.environ.get("ROUTEROS_ROLLBACK", "60"))
+        self.protect = portcfg.port_numbers(os.environ.get("ROUTEROS_PROTECT", ""))
         self.rest = Rest(self.host, int(os.environ.get("ROUTEROS_PORT", "443")), os.environ["ROUTEROS_USER"],
                          os.environ["ROUTEROS_PW"], self.pins)
         if self.read_only:
@@ -614,8 +626,14 @@ class RouterOSBackend(PolledBackend):
     def unsettled(self):
         return bool(self._armed())
 
+    def refused(self, want, live):
+        return refusals(want, live, self._raw, self.protect)
+
     def push(self, want, live):
-        raw = self._raw
+        raw, no = self._raw, self.refused(want, live)
+        if no:
+            log.info("translator: NOT SENT to %s: %s", self.host, "; ".join(no))
+            return False
         ops = operations(want, live, raw, self.ports)
         script = restore(raw, self.ports, groups(want, self.ports))
         try:
@@ -702,6 +720,9 @@ class RouterOSBackend(PolledBackend):
         name = self._port_id("port-recovery", port)
         if name is None:
             return
+        if port in self.protect:
+            log.info("port-recovery port %d: not done (in ROUTEROS_PROTECT)", port)
+            return
         bond = next((b["name"] for b in self.rest("GET", "/interface/bonding")
                      if b["name"].startswith(LAG) and name in names(b.get("slaves"))), None)
         paths = [f"/interface/bridge/port/{p['.id']}" for p in self.rest("GET", "/interface/bridge/port")
@@ -763,6 +784,9 @@ class RouterOSBackend(PolledBackend):
         return next(e[".id"] for e in self.rest("GET", "/interface/ethernet/poe") if e["name"] == self.ports[port - 1])
 
     def set_poe_mode(self, port, mode):
+        if port in self.protect:
+            log.info("PoE port %d: left as it is (in ROUTEROS_PROTECT)", port)
+            return True
         if mode == "off" and port == self.uplink:
             log.info("PoE port %d: stays on, as it is the uplink (ROUTEROS_UPLINK)", port)
             return True
@@ -773,8 +797,8 @@ class RouterOSBackend(PolledBackend):
         return True
 
     def power_cycle(self, port):
-        if port not in self._poe or port == self.uplink or not self.apply_enabled:
-            log.info("power-cycle port %d: not done (dry run, no PoE there, or the uplink)", port)
+        if port not in self._poe or port == self.uplink or port in self.protect or not self.apply_enabled:
+            log.info("power-cycle port %d: not done (dry run, no PoE there, the uplink, or in ROUTEROS_PROTECT)", port)
             return
         self.rest("POST", "/interface/ethernet/poe/power-cycle", {".id": self._poe_entry(port), "duration": "5s"})
         log.info("power-cycle port %d: power off for 5 s", port)

@@ -333,6 +333,61 @@ class RouterOSTest(unittest.TestCase):
         self.b.port_recovery(2)
         self.assertEqual([c[1] for c in self.writes()][2:], ["/interface/*2"] * 2)
 
+    def protect(self, *ports):
+        self.b.protect = frozenset(ports)
+        self.sw.menus["/interface/bridge"][0]["vlan-filtering"] = "true"
+
+    def test_a_protected_port_refuses_the_whole_config(self):
+        self.assertIs(self.b.apply(cfg()), True)
+        self.protect(1)
+        n, sent = len(self.writes()), len(self.sw.calls)
+        for change in ({"@3": "exclude"}, {"pvid": 20}, {"name": "x"}, {"status": "disabled"}, {"stp.edge": "enabled"},
+                       {"stp.bpdu_guard": "enabled"}):
+            with self.subTest(change), self.assertLogs("dragoman.routeros", "INFO") as log:
+                self.assertIs(self.b.apply(cfg({1: change, 2: {"pvid": 20}})), False)
+                self.assertIn("port 1 is in ROUTEROS_PROTECT and would change", "\n".join(log.output))
+        lag = {"opmode": "aggregate", "lag": "1"}
+        self.assertIs(self.b.apply(cfg({1: lag, 2: lag})), False)
+        self.assertEqual(len(self.writes()), n)
+        self.assertFalse([c for c in self.sw.calls[sent:] if c[0] != "GET"])      # no rollback armed either
+
+    def test_other_ports_still_change_beside_a_protected_one(self):
+        self.assertIs(self.b.apply(cfg()), True)
+        self.protect(1)
+        self.assertIs(self.b.apply(cfg({2: {"pvid": 20, "@2": "untagged"}})), True)
+        self.assertEqual(self.sw.menus["/interface/bridge/port"][1]["pvid"], "20")
+        self.assertEqual(self.vlans()["20"], ("ether1,ether3", ""))
+
+    def test_a_network_removed_in_unifi_does_not_leave_a_protected_trunk(self):
+        self.assertIs(self.b.apply(cfg()), True)
+        self.protect(1)
+        self.assertIs(self.b.apply(cfg({i: {"@3": "exclude"} for i in (1, 2, 3)})), False)
+        self.assertEqual(self.vlans()["30"], ("ether1,ether2,ether3", ""))
+
+    def test_vlan_filtering_is_not_turned_on_with_a_protected_port(self):
+        self.b.protect = frozenset({1})
+        self.assertIs(self.b.apply(cfg()), False)
+        self.assertEqual(self.writes(), [])
+
+    def test_a_dry_run_says_a_protected_port_refuses(self):
+        self.protect(1)
+        self.b.apply_enabled = False
+        with self.assertLogs("dragoman", "INFO") as log:
+            self.b.apply(cfg({1: {"pvid": 20}}))
+        self.assertIn("REFUSED: port 1 is in ROUTEROS_PROTECT", "\n".join(log.output))
+        self.assertEqual(self.writes(), [])
+
+    def test_no_command_changes_a_protected_port(self):
+        self.b.protect, self.b.poe = frozenset({2}), 150
+        self.b.tick()
+        self.sw.calls.clear()
+        self.b.port_recovery(2)
+        self.b.power_cycle(2)
+        self.assertIs(self.b.set_poe_mode(2, "auto"), True)
+        self.assertFalse([c for c in self.sw.calls if c[0] != "GET"])
+        self.b.port_recovery(1)
+        self.assertEqual(len(self.writes()), 2)
+
     LAG = {2: {"opmode": "aggregate", "lag": "1", "pvid": 20, "@1": "exclude", "@2": "untagged"},
            3: {"opmode": "aggregate", "lag": "1", "name": "second"}}
 

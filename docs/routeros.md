@@ -141,6 +141,20 @@ there, after a restart of the agent too, nothing is compared or reported as appl
 
 The rollback proves that the agent still reaches the switch, not that everything behind it still works.
 
+## Ports it must not change
+
+Name a port that must stay as it is in `ROUTEROS_PROTECT`, by its UniFi number: `ROUTEROS_PROTECT=1,5-7`. A config that would change
+anything on it is refused whole, before anything is sent, and the log says what would change. Re-enable, and PoE where it is on,
+leave such a port alone too. The port that leads to the rest of the network is a good candidate: when only some of its VLANs are taken
+away the agent may still reach the switch, so the rollback does not help.
+
+What belongs to the bridge and not to a port is still changed: its priority, IGMP snooping and spanning tree. Only VLAN filtering is not
+turned on while a port is protected, because that changes what every port carries. A protected port changed by hand is not put back, and
+nothing else is sent until it is as the controller has it again.
+
+Run on a CHR (RouterOS 7.22.1), without UniFi: four configs that would change the protected port were refused with nothing sent, and another
+port was changed and put back.
+
 ## Drift
 
 Once a minute the switch's configuration is compared with the controller's. A difference made by hand is logged and put

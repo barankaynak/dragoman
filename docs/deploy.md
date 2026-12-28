@@ -203,6 +203,7 @@ the two differ or when the code reads a variable that is not in it.
 | `ROUTEROS_READ_ONLY` | `0` | routeros | `1` only shows the switch: nothing is ever sent that could change it, the controller is offered no switch feature, and its config is ignored (`docs/routeros.md`, "Read-only"). |
 | `ROUTEROS_READ_EVERY` | `0` | routeros | Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform. |
 | `ROUTEROS_UPLINK` | unset | routeros | UniFi port number of the uplink (unset or `0`: the port the agent takes it to be). |
+| `ROUTEROS_PROTECT` | unset | routeros | UniFi port numbers the agent must never change, e.g. `1,5-7`: a config that would change anything on one is refused whole (`docs/routeros.md`, "Ports it must not change"). |
 | `ROUTEROS_ROLLBACK` | `60` | routeros | Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "Applying"). |
 | `ROUTEROS_ALLOW_REBOOT` | `0` | routeros | `1` lets the controller's Restart restart the switch (its login needs the `reboot` policy). |
 | `ROUTEROS_POE` | `0` | routeros | The switch's PoE budget in watts, which turns PoE on in the controller; `0` leaves PoE alone. Written from MikroTik's manual and never run on a switch (`docs/routeros.md`, "PoE"). |

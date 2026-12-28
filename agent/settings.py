@@ -326,6 +326,9 @@ SPEC = [
             "Seconds between readings of the switch, for one with a slow CPU; `0` reads it before every inform."),
     Setting("ROUTEROS_UPLINK", None, "routeros", integer(0),
             "UniFi port number of the uplink (unset or `0`: the port the agent takes it to be).", empty_ok=True),
+    Setting("ROUTEROS_PROTECT", None, "routeros", port_numbers,
+            "UniFi port numbers the agent must never change, e.g. `1,5-7`: a config that would change anything on one is refused "
+            "whole (`docs/routeros.md`, \"Ports it must not change\").", empty_ok=True),
     Setting("ROUTEROS_ROLLBACK", "60", "routeros", integer(30, 600),
             "Seconds after which the switch undoes a change the agent has not confirmed (`docs/routeros.md`, "
             "\"Applying\")."),
@@ -663,6 +666,8 @@ def validate(env):
         count = len(portcfg.expand_ports(env[ports], bare=backend == "routeros"))
         if int(env.get(up) or 0) > count:
             errors.append(f"{up}={env[up]}: not a port in {ports} (1-{count})")
+        if backend == "routeros" and any(p > count for p in portcfg.port_numbers(env.get("ROUTEROS_PROTECT", ""))):
+            errors.append(f"ROUTEROS_PROTECT={env['ROUTEROS_PROTECT']}: names a port that is not in ROUTEROS_PORTS (1-{count})")
     if backend == "routeros" and env.get("ROUTEROS_READ_ONLY") == "1":
         for name in ("ROUTEROS_APPLY", "ROUTEROS_ALLOW_REBOOT"):
             if env.get(name) == "1":
