@@ -87,6 +87,11 @@ either. The agent waits ten seconds and then reads the VLAN table in a new visit
 old settings back. Proven there, from Network 11.1 and on a port with nothing plugged in: another VLAN and back, saved each time, about 25
 seconds each. Not tried there: a new VLAN, a port disabled, the undo.
 
+Once such a switch has left one change unanswered, the agent waits only three seconds for the next ones, until the agent restarts; the VLAN
+table decides as before. A push that changes many VLANs still takes a few seconds for each, and the agent does not report to UniFi meanwhile.
+Proven on the TL-SG108PE 5.0: one port made a trunk with three tagged VLANs (four such changes) and back, 27 and 20 seconds from the first
+write until it was saved.
+
 A TL-SG108E V3 (firmware 1.0.0 Build 20171214) does not answer that change either, and the same was proven there. It remembers a login by address.
 
 Not proven: traffic through a port after its change; an undo when the agent has really lost the switch, and turning the

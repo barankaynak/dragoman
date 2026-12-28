@@ -1,6 +1,7 @@
 """The TP-Link Easy Smart backend (agent/tplink.py, docs/tplink.md), against a small web server that behaves like a
 TL-SG108PE v2: page data and answers in its form, a login by address, and a flash that a restart goes back to."""
 import copy
+import http.client
 import http.server
 import os
 import tempfile
@@ -354,6 +355,34 @@ class TplinkTest(unittest.TestCase):
         self.assertTrue(all(not ports for ports in self.switch.lost), self.switch.lost)
         self.assertEqual(len(self.switch.changes), len({str(c) for c in self.switch.changes}))   # nothing sent twice
         self.assertEqual(self.switch.referers, {"qvlanSet.cgi": "Vlan8021QRpm.htm", "vlanPvidSet.cgi": "Vlan8021QPvidRpm.htm"})
+
+    def test_only_the_first_vlan_change_without_an_answer_is_waited_for_long(self):
+        self.start(mute=True)
+        waits = []
+
+        class Connection(http.client.HTTPConnection):
+            def request(self, method, url, *args, **kw):
+                waits.append((url[1:].partition("?")[0], self.timeout))
+                super().request(method, url, *args, **kw)
+
+        with mock.patch.object(tplink, "TIMEOUT", 0.6), mock.patch.object(tplink, "SILENT", 0.2), \
+                mock.patch.object(tplink.http.client, "HTTPConnection", Connection):
+            self.assertIs(self.apply({**same(), 3: access(2), 8: {}}), True)
+            self.assertIs(self.apply(same()), True)
+        vlans = [t for page, t in waits if page == "qvlanSet.cgi"]
+        self.assertGreater(len(vlans), 2)
+        self.assertEqual(vlans, [0.6] + [0.2] * (len(vlans) - 1))                    # the next push remembers it too
+        self.assertEqual({t for page, t in waits if page != "qvlanSet.cgi"}, {0.6})
+        self.assertEqual((self.switch.run, self.switch.saves), (self.switch.flash, 2))
+
+    def test_a_change_that_is_lost_is_undone_after_the_short_wait_too(self):
+        self.start(mute=True)
+        with mock.patch.object(tplink, "TIMEOUT", 0.3), mock.patch.object(tplink, "SILENT", 0.2):
+            self.assertIs(self.apply({**same(), 3: access(2)}), True)
+            before = copy.deepcopy(self.switch.run)
+            self.switch.drop.add("qvlanSet.cgi")
+            self.assertIs(self.apply(same()), False)
+        self.assertEqual((self.switch.run, self.switch.flash, self.switch.saves), (before, before, 1))
 
     def test_no_answer_and_no_change_is_undone_and_not_saved(self):
         self.start(mute=True, drop={"qvlanSet.cgi"})

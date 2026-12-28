@@ -28,6 +28,7 @@ from polled import PolledBackend
 log = logging.getLogger("dragoman.tplink")
 
 TIMEOUT = 10
+SILENT = 3               # the same, for a VLAN change on a switch that has left one unanswered
 READ_EVERY = 30          # seconds between visits
 CONFIRM = 20             # seconds a written config has to read back
 REFUSED = 600            # seconds without another try after a refused login
@@ -68,11 +69,14 @@ class Web:
         self.host, self.port, self.user, self.password = host, port, user, password
         self.refused = 0          # when the switch last refused the login
         self.cookie = None        # of this visit; older hardware sends none and goes by address
+        self.silent = False       # it has carried out a VLAN change without an answer
 
     def _request(self, method, path, form=None):
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=TIMEOUT)
+        page = path.partition("?")[0]
+        conn = http.client.HTTPConnection(self.host, self.port,
+                                          timeout=SILENT if self.silent and page == "/qvlanSet.cgi" else TIMEOUT)
         # It answers no request without one.
-        headers = {"Referer": f"http://{self.host}/{FORMS.get(path.partition('?')[0], '')}"}
+        headers = {"Referer": f"http://{self.host}/{FORMS.get(page, '')}"}
         if form is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         if self.cookie:
@@ -84,11 +88,11 @@ class Web:
                 body = webread.read(r).decode("latin-1")
                 self.cookie = (r.getheader("Set-Cookie") or "").partition(";")[0].strip() or self.cookie
         except http.client.HTTPException as exc:   # what it does for a page it does not have
-            raise OSError(f"{path.partition('?')[0]}: {type(exc).__name__}") from None
+            raise OSError(f"{page}: {type(exc).__name__}") from None
         finally:
             conn.close()
         if r.status != 200 and not (r.status == 401 and "logonInfo" in body):   # firmware from 2017: its login page
-            raise OSError(f"{path.partition('?')[0]}: HTTP {r.status}")
+            raise OSError(f"{page}: HTTP {r.status}")
         return body
 
     @contextlib.contextmanager
@@ -365,6 +369,7 @@ class TplinkBackend(PolledBackend):
                 if not took(silent, self._read_patiently(lambda raw, asked=silent: took(asked, raw.vlans)).vlans):
                     raise OSError("qvlanSet.cgi: no answer, and the VLAN is not as asked")
                 log.info("  no answer, but the switch's table shows the change")
+                self.web.silent = True   # no use in waiting long for the next ones
 
     def _read_patiently(self, enough=lambda raw: True):
         """The switch's Raw, read again for up to CONFIRM seconds until it answers and `enough(raw)`. The last one read
